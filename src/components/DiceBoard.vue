@@ -13,23 +13,46 @@ const props = defineProps<{
   busy: boolean;
   done: boolean;
   rollEnabled: boolean;
+  interactive?: boolean | undefined;
 }>();
 const emit = defineEmits<{
   hold: [id: DieId, held: boolean, slot?: number];
   sort: [];
   roll: [];
+  move: [id: DieId, x: number, y: number];
 }>();
 const stage = useTemplateRef<HTMLElement>("stage");
 const rack = useTemplateRef<HTMLElement>("rack");
 let simulation: DiceSimulation | null = null;
 let observer: ResizeObserver | null = null;
 const drag = useDiceDrag({
-  enabled: () => !props.busy && !props.done && props.state.rolls > 0,
+  enabled: () =>
+    props.interactive !== false &&
+    !props.busy &&
+    !props.done &&
+    props.state.rolls > 0,
   rack: () => rack.value,
   stage: () => stage.value,
   hold: (id, held, slot) => emit("hold", id, held, slot),
   drop: (id, x, y, fromRack) => {
     simulation?.drop(id, x, y);
+    const element = stage.value;
+    if (element && props.interactive !== undefined) {
+      const die = element.querySelector<HTMLElement>(".die");
+      const size = die ? parseFloat(getComputedStyle(die).width) || 64 : 64;
+      emit(
+        "move",
+        id,
+        Math.max(
+          0,
+          Math.min(1, (x - size / 2 - 12) / (element.clientWidth - size - 24)),
+        ),
+        Math.max(
+          0,
+          Math.min(1, (y - size / 2 - 14) / (element.clientHeight - size - 28)),
+        ),
+      );
+    }
     if (fromRack) emit("hold", id, false);
     void nextTick(() => simulation?.layout(props.state.held, id));
   },
@@ -58,13 +81,14 @@ onUnmounted(() => {
   observer?.disconnect();
   simulation?.cancel();
 });
-async function roll(): Promise<boolean> {
+async function roll(duration?: number): Promise<boolean> {
   drag.cancel();
   await nextTick();
   return (
     simulation?.roll(
       props.state.held,
       matchMedia("(prefers-reduced-motion: reduce)").matches,
+      duration,
     ) ?? false
   );
 }
@@ -72,7 +96,10 @@ function reset(): void {
   drag.cancel();
   simulation?.reset(props.state.held);
 }
-defineExpose({ roll, reset });
+function position(id: DieId, x: number, y: number): void {
+  simulation?.position(id, x, y, props.state.held);
+}
+defineExpose({ roll, reset, position });
 </script>
 <template>
   <section class="tray" aria-label="주사위">
@@ -87,7 +114,9 @@ defineExpose({ roll, reset });
         class="icon-button"
         aria-label="배치대 주사위 숫자순 정렬"
         :disabled="
-          busy || state.rackSlots.filter((id) => id !== null).length < 2
+          interactive === false ||
+          busy ||
+          state.rackSlots.filter((id) => id !== null).length < 2
         "
         @click="$emit('sort')"
       >
@@ -108,7 +137,7 @@ defineExpose({ roll, reset });
               ? `빈 배치대 ${slot + 1}`
               : `주사위 ${id + 1}, ${state.dice[id]}, 고정 해제`
           "
-          :disabled="id === null || busy || done"
+          :disabled="interactive === false || id === null || busy || done"
           @click="id !== null && drag.click(id, true)"
           @pointerdown="id !== null && drag.down($event, id, true)"
           @pointermove="drag.move"
@@ -133,7 +162,7 @@ defineExpose({ roll, reset });
         :hidden="state.held[id]"
         :aria-pressed="state.held[id]"
         :aria-label="`주사위 ${id + 1}, ${state.dice[id]}`"
-        :disabled="!state.rolls || done || busy"
+        :disabled="interactive === false || !state.rolls || done || busy"
         @click="drag.click(id, false)"
         @pointerdown="drag.down($event, id, false)"
         @pointermove="drag.move"

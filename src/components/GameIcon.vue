@@ -9,9 +9,28 @@ defineProps<{
     | "sort"
     | "roll"
     | "score"
-    | "trophy";
+    | "trophy"
+    | "users"
+    | "plus"
+    | "join"
+    | "link"
+    | "leave"
+    | "check"
+    | "play"
+    | "edit"
+    | "warning";
 }>();
 const paths = {
+  users:
+    "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8m6 10v-2a4 4 0 0 0-3-3.9M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
+  plus: "M12 5v14M5 12h14",
+  join: "M14 3h6v18h-6M3 12h12m-4-4 4 4-4 4",
+  link: "M10 13a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.1l-3 3a5 5 0 0 0 7 7l2-2",
+  leave: "M10 3H4v18h6m3-9h8m-4-4 4 4-4 4",
+  check: "m5 12 4 4L19 6",
+  play: "m8 4 12 8-12 8z",
+  edit: "m15 4 5 5M4 20l4-1L21 6l-5-5L3 14z",
+  warning: "m12 3 10 18H2zM12 9v4m0 4h.01",
   sun: "M12 3v2m0 14v2M3 12h2m14 0h2M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
   moon: "M20 13A9 9 0 0 1 11 4a9 9 0 1 0 9 9Z",
   settings:
