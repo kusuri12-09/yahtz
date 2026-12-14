@@ -1,5 +1,6 @@
 import { DIE_IDS } from "../../shared/game";
 import type { DieId } from "../../shared/game";
+import { ROLL_DURATION, rotationAt, rotationTarget } from "./rotation";
 
 interface Body {
   x: number;
@@ -11,17 +12,7 @@ interface Body {
   vx: number;
   vy: number;
   vz: number;
-  spinX: number;
-  spinY: number;
-  spinZ: number;
-  settle: {
-    x: number;
-    y: number;
-    z: number;
-    tx: number;
-    ty: number;
-    tz: number;
-  } | null;
+  rotation: { x: number; y: number; z: number };
 }
 interface Bounds {
   width: number;
@@ -38,10 +29,7 @@ const body = (): Body => ({
   vx: 0,
   vy: 0,
   vz: 0,
-  spinX: 0,
-  spinY: 0,
-  spinZ: 0,
-  settle: null,
+  rotation: { x: 0, y: 0, z: 0 },
 });
 const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
@@ -65,7 +53,7 @@ export class DiceSimulation {
     return {
       width: this.stage.clientWidth,
       height: this.stage.clientHeight,
-      size: die?.offsetWidth ?? 64,
+      size: die ? parseFloat(getComputedStyle(die).width) || 64 : 64,
     };
   }
   private paint(): void {
@@ -165,7 +153,11 @@ export class DiceSimulation {
     this.complete = null;
     complete?.(false);
   }
-  roll(held: readonly boolean[], reducedMotion: boolean): Promise<boolean> {
+  roll(
+    held: readonly boolean[],
+    reducedMotion: boolean,
+    duration = ROLL_DURATION,
+  ): Promise<boolean> {
     this.cancel();
     this.layout(held);
     DIE_IDS.forEach((id) => {
@@ -175,10 +167,7 @@ export class DiceSimulation {
       b.vy = (Math.random() - 0.5) * 650;
       b.vz = 240 + Math.random() * 160;
       b.z = 0;
-      b.spinX = (Math.random() - 0.5) * 1100;
-      b.spinY = 600 + Math.random() * 700;
-      b.spinZ = (Math.random() - 0.5) * 160;
-      b.settle = null;
+      b.rotation = rotationTarget();
     });
     return new Promise((resolve) => {
       this.complete = resolve;
@@ -187,7 +176,7 @@ export class DiceSimulation {
       const tick = (now: number) => {
         const dt = Math.min((now - previous) / 1000, 0.035);
         previous = now;
-        const elapsed = now - start;
+        const elapsed = now - start + Math.max(0, ROLL_DURATION - duration);
         const { width, height, size } = this.bounds();
         DIE_IDS.forEach((id) => {
           if (held[id]) return;
@@ -211,12 +200,9 @@ export class DiceSimulation {
           const drag = Math.exp(-1.7 * dt);
           b.vx *= drag;
           b.vy *= drag;
-          b.rx += b.spinX * dt;
-          b.ry += b.spinY * dt;
-          b.rz += b.spinZ * dt;
-          b.spinX *= drag;
-          b.spinY *= drag;
-          b.spinZ *= drag;
+          b.rx = rotationAt(b.rotation.x, elapsed);
+          b.ry = rotationAt(b.rotation.y, elapsed);
+          b.rz = rotationAt(b.rotation.z, elapsed);
         });
         for (const i of DIE_IDS)
           for (const j of DIE_IDS) {
@@ -243,32 +229,8 @@ export class DiceSimulation {
               b.vy -= speed * ny * 0.8;
             }
           }
-        if (elapsed > 1100) {
-          const ease = 1 - Math.pow(1 - Math.min(1, (elapsed - 1100) / 650), 3);
-          DIE_IDS.forEach((id) => {
-            if (held[id]) return;
-            const b = this.bodies[id];
-            if (!b.settle) {
-              b.settle = {
-                x: b.rx,
-                y: b.ry,
-                z: b.rz,
-                tx: Math.round(b.rx / 360) * 360,
-                ty: Math.round(b.ry / 360) * 360,
-                tz: Math.round(b.rz / 360) * 360,
-              };
-              b.spinX = 0;
-              b.spinY = 0;
-              b.spinZ = 0;
-            }
-            const s = b.settle;
-            b.rx = s.x + (s.tx - s.x) * ease;
-            b.ry = s.y + (s.ty - s.y) * ease;
-            b.rz = s.z + (s.tz - s.z) * ease;
-          });
-        }
         this.paint();
-        if (elapsed < (reducedMotion ? 0 : 1850)) {
+        if (elapsed < (reducedMotion ? 0 : ROLL_DURATION)) {
           this.frame = requestAnimationFrame(tick);
           return;
         }
@@ -279,7 +241,6 @@ export class DiceSimulation {
               ry: 0,
               rz: 0,
               z: 0,
-              settle: null,
             });
         });
         this.complete = null;
@@ -288,5 +249,15 @@ export class DiceSimulation {
       };
       this.frame = requestAnimationFrame(tick);
     });
+  }
+
+  position(id: DieId, x: number, y: number, held: readonly boolean[]): void {
+    const { width, height, size } = this.bounds();
+    this.drop(
+      id,
+      x * (width - size - 24) + 12 + size / 2,
+      y * (height - size - 28) + 14 + size / 2,
+    );
+    this.layout(held, id);
   }
 }

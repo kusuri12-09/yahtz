@@ -117,8 +117,14 @@ test("12개 족보를 기록하면 종료되고 새 게임을 시작할 수 있�
 test("화면 너비에 관계없이 배치대 내부에 버튼과 슬롯이 들어간다", async ({
   page,
 }) => {
-  for (const width of [390, 786, 1280]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width = 390, height = 667] of [
+    [390, 667],
+    [320, 568],
+    [844, 390],
+    [786, 732],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
     await expect(page.locator("#rack-slots .rack-slot")).toHaveCount(5);
     const fits = await page.locator("#rack").evaluate((rack) => {
       const box = rack.getBoundingClientRect();
@@ -137,6 +143,26 @@ test("화면 너비에 관계없이 배치대 내부에 버튼과 슬롯이 들�
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
+    ).toBe(true);
+    expect(
+      await page
+        .locator("main")
+        .evaluate((main) => main.scrollHeight <= main.clientHeight),
+    ).toBe(true);
+    expect(
+      await page
+        .locator(".category, footer, #roll, #rack")
+        .evaluateAll((elements) =>
+          elements.every((element) => {
+            const r = element.getBoundingClientRect();
+            return (
+              r.top >= 0 &&
+              r.bottom <= innerHeight &&
+              r.left >= 0 &&
+              r.right <= innerWidth
+            );
+          }),
+        ),
     ).toBe(true);
   }
 });
@@ -198,6 +224,67 @@ test("회전 직전 결과와 정지한 눈이 같고 주사위가 겹치지 않
         ).toBe(true),
       ),
   );
+});
+
+test("멈추기 직전에는 결과 면을 유지하고 다른 면으로 다시 돌지 않는다", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const result = await page.evaluate(async () => {
+    const start = performance.now();
+    document.querySelector<HTMLButtonElement>("#roll")?.click();
+    return new Promise<{
+      samples: number;
+      aligned: boolean;
+      stableFaces: boolean;
+    }>((resolve) => {
+      let samples = 0,
+        aligned = true,
+        stableFaces = true,
+        previous = "";
+      function sample() {
+        const dice = [...document.querySelectorAll<HTMLElement>("#dice .die")];
+        if (performance.now() - start > 1200) {
+          const values = dice
+            .map(
+              (die) =>
+                die.querySelector(".cube-side")?.querySelectorAll(".pip")
+                  .length,
+            )
+            .join(",");
+          if (previous && previous !== values) stableFaces = false;
+          previous = values;
+          samples++;
+          dice.forEach((die) => {
+            const cube = die.querySelector<HTMLElement>(".cube");
+            if (!cube) {
+              aligned = false;
+              return;
+            }
+            const m = new DOMMatrix(getComputedStyle(cube).transform);
+            if (
+              Math.abs(m.m11 - 1) > 0.001 ||
+              Math.abs(m.m22 - 1) > 0.001 ||
+              Math.abs(m.m33 - 1) > 0.001 ||
+              Math.abs(m.m12) > 0.001 ||
+              Math.abs(m.m13) > 0.001 ||
+              Math.abs(m.m23) > 0.001
+            )
+              aligned = false;
+          });
+        }
+        if (performance.now() - start > 2200) {
+          resolve({ samples, aligned, stableFaces });
+          return;
+        }
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+  });
+  expect(result.samples).toBeGreaterThan(3);
+  expect(result.aligned).toBe(true);
+  expect(result.stableFaces).toBe(true);
 });
 
 test("굴리는 중 새 게임을 해도 이전 애니메이션이 상태를 덮지 않는다", async ({
