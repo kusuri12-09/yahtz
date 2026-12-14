@@ -6,3 +6,6 @@ Thumbs.db
 dist/
 playwright-report/
 test-results/
+.env.local
+.env.*.local
+.wrangler/
