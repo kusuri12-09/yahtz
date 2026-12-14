@@ -1,0 +1,73 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { CATEGORY_NAMES, score, totals } from "../../shared/game";
+import type { GameState } from "../../shared/game";
+import DiceFace from "./DiceFace.vue";
+const props = defineProps<{
+  state: GameState;
+  busy: boolean;
+  lastCategory: number;
+  done: boolean;
+}>();
+defineEmits<{ select: [category: number] }>();
+const total = computed(() => totals(props.state.scores));
+const categories = computed(() =>
+  CATEGORY_NAMES.map((name, id) => {
+    const recorded = props.state.scores[id] ?? null;
+    return {
+      id,
+      name,
+      filled: recorded !== null,
+      value:
+        recorded ?? (props.state.rolls ? score(props.state.dice, id) : null),
+    };
+  }),
+);
+</script>
+<template>
+  <aside class="score-area" aria-label="점수판">
+    <section id="sheet" aria-label="족보">
+      <button
+        v-for="category in categories"
+        :key="category.id"
+        class="category"
+        :class="{
+          filled: category.filled,
+          preview: !category.filled,
+          last: category.id === lastCategory,
+        }"
+        :aria-label="`${category.name}${category.value === null ? '' : `, ${category.value}점`}${category.filled ? ', 기록됨' : ''}`"
+        :disabled="category.filled || !state.rolls || busy || done"
+        @click="$emit('select', category.id)"
+      >
+        <span class="symbol" aria-hidden="true">
+          <DiceFace v-if="category.id < 6" :value="category.id + 1" />
+          <span v-else-if="category.id === 6" class="sum">Σ</span>
+          <template v-else-if="category.id === 7"
+            ><DiceFace :value="4" /><span class="mult">×4</span></template
+          >
+          <template v-else-if="category.id === 8"
+            ><DiceFace :value="3" mini /><DiceFace :value="2" mini
+          /></template>
+          <span v-else-if="category.id === 9" class="sequence">1234</span>
+          <span v-else-if="category.id === 10" class="sequence">12345</span>
+          <template v-else
+            ><DiceFace :value="5" /><span class="mult">×5</span></template
+          >
+        </span>
+        <span v-if="category.value === null" class="dash" /><strong v-else>{{
+          category.value
+        }}</strong>
+      </button>
+    </section>
+    <footer>
+      <div class="bonus" :class="{ earned: total.bonus > 0 }">
+        <span>Σ</span><span id="upper">{{ total.upper }} / 63</span
+        ><span id="bonus">+35</span>
+      </div>
+      <div class="progress">
+        <i :style="{ width: `${Math.min((total.upper / 63) * 100, 100)}%` }" />
+      </div>
+    </footer>
+  </aside>
+</template>
