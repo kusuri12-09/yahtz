@@ -7,26 +7,45 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "typecheck": "vue-tsc --noEmit",
+    "dev": "concurrently -k -n web,server \"npm:dev:web\" \"npm:dev:server\"",
+    "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.worker.json",
     "build": "npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "test:e2e": "playwright test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "dev:web": "vite --host 0.0.0.0",
+    "dev:server": "tsx watch server/index.ts",
+    "start": "tsx server/index.ts",
+    "build:worker": "vite build --mode workers",
+    "dev:worker": "wrangler dev --port 8787",
+    "deploy": "npm run typecheck && npm run build:worker && wrangler deploy",
+    "test:worker": "playwright test tests/e2e/online.spec.ts --config playwright.worker.config.ts"
   },
   "dependencies": {
-    "vue": "^3.5.47"
+    "@colyseus/core": "^0.18.30",
+    "@colyseus/schema": "^5.0.53",
+    "@colyseus/sdk": "^0.18.10",
+    "@colyseus/ws-transport": "^0.18.5",
+    "@fontsource-variable/pretendard": "^5.2.2",
+    "express": "^5.3.0",
+    "vue": "^3.5.47",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261211.1",
     "@playwright/test": "^1.66.0",
+    "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.1",
+    "concurrently": "^10.1.0",
     "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "vite": "^8.4.2",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.1"
+    "vue-tsc": "^3.4.1",
+    "wrangler": "^4.173.1"
   }
 }
