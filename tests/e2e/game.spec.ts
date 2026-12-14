@@ -86,6 +86,7 @@ test("보드 드래그는 잔상이 없고 내려놓은 위치에 머문다", as
   expect(Math.abs((dropped?.y ?? 0) + from.height / 2 - y)).toBeLessThan(2);
 });
 test("진행과 테마를 새로고침 후 복원한다", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
   await roll(page);
   await page.locator("#dice .die").nth(3).click();
   await page.locator("#theme").click();
@@ -99,6 +100,23 @@ test("진행과 테마를 새로고침 후 복원한다", async ({ page }) => {
     label ?? "",
   );
   await expect(page.locator("#rack-slots .occupied")).toHaveCount(1);
+});
+
+test("브라우저 테마를 실시간으로 따르고 직접 선택한 테마는 유지한다", async ({
+  page,
+}) => {
+  await page.evaluate(() => localStorage.setItem("yacht-dark", "false"));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.locator("#theme").click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 test("12개 족보를 기록하면 종료되고 새 게임을 시작할 수 있다", async ({
   page,

@@ -39,7 +39,24 @@ export function useGame() {
       ? savedBest
       : 0,
   );
-  const dark = ref(read("yacht-dark") === true);
+  // The old yacht-dark key was written on every visit, even without a choice.
+  const savedTheme = read("yacht-theme");
+  const themeOverride = ref<boolean | null>(
+    typeof savedTheme === "boolean" ? savedTheme : null,
+  );
+  const colorScheme = matchMedia("(prefers-color-scheme: dark)");
+  const systemDark = ref(colorScheme.matches);
+  const updateSystemTheme = (event: MediaQueryListEvent) => {
+    systemDark.value = event.matches;
+  };
+  colorScheme.addEventListener("change", updateSystemTheme);
+  const dark = computed({
+    get: () => themeOverride.value ?? systemDark.value,
+    set: (value: boolean) => {
+      themeOverride.value = value;
+      save("yacht-theme", value);
+    },
+  });
   const total = computed(() => totals(state.value.scores));
   const done = computed(() => isComplete(state.value));
   const rollEnabled = computed(() => !busy.value && canRoll(state.value));
@@ -67,11 +84,11 @@ export function useGame() {
     dark,
     (value) => {
       document.documentElement.dataset.theme = value ? "dark" : "light";
-      save("yacht-dark", value);
     },
     { immediate: true },
   );
   onScopeDispose(() => {
+    colorScheme.removeEventListener("change", updateSystemTheme);
     if (previousTheme === undefined)
       delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = previousTheme;
