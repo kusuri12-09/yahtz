@@ -14,6 +14,8 @@ const props = defineProps<{
   done: boolean;
   rollEnabled: boolean;
   interactive?: boolean | undefined;
+  lockedDice?: readonly number[];
+  allowInitialHold?: boolean;
 }>();
 const emit = defineEmits<{
   hold: [id: DieId, held: boolean, slot?: number];
@@ -31,7 +33,7 @@ const drag = useDiceDrag({
     props.interactive !== false &&
     !props.busy &&
     !props.done &&
-    props.state.rolls > 0,
+    (props.state.rolls > 0 || !!props.allowInitialHold),
   rack: () => rack.value,
   stage: () => stage.value,
   hold: (id, held, slot) => emit("hold", id, held, slot),
@@ -82,12 +84,15 @@ onUnmounted(() => {
   observer?.disconnect();
   simulation?.cancel();
 });
-async function roll(duration?: number): Promise<boolean> {
+async function roll(
+  duration?: number,
+  animatedHeld?: readonly boolean[],
+): Promise<boolean> {
   drag.cancel();
   await nextTick();
   return (
     simulation?.roll(
-      props.state.held,
+      animatedHeld ?? props.state.held,
       matchMedia("(prefers-reduced-motion: reduce)").matches,
       duration,
     ) ?? false
@@ -130,6 +135,7 @@ defineExpose({ roll, reset, position });
           class="rack-slot"
           :class="{
             occupied: id !== null,
+            locked: id !== null && lockedDice?.includes(id),
             'drag-source': id !== null && view?.id === id && view.inRack,
           }"
           :data-die="id ?? undefined"
@@ -138,7 +144,13 @@ defineExpose({ roll, reset, position });
               ? `빈 배치대 ${slot + 1}`
               : `주사위 ${id + 1}, ${state.dice[id]}, 고정 해제`
           "
-          :disabled="interactive === false || id === null || busy || done"
+          :disabled="
+            interactive === false ||
+            id === null ||
+            busy ||
+            done ||
+            lockedDice?.includes(id)
+          "
           @click="id !== null && drag.click(id, true)"
           @pointerdown="id !== null && drag.down($event, id, true)"
           @pointermove="drag.move"
@@ -147,13 +159,23 @@ defineExpose({ roll, reset, position });
           @lostpointercapture="drag.lost"
         >
           <DiceFace v-if="id !== null" :value="state.dice[id] ?? 1" />
+          <GameIcon
+            v-if="id !== null && lockedDice?.includes(id)"
+            name="lock"
+            class="die-lock"
+          />
         </button>
       </div>
       <button
         id="hold-all"
         class="icon-button"
         aria-label="모든 주사위 배치대에 올리고 숫자순 정렬"
-        :disabled="interactive === false || busy || done || !state.rolls"
+        :disabled="
+          interactive === false ||
+          busy ||
+          done ||
+          (!state.rolls && !allowInitialHold)
+        "
         @click="$emit('holdAll')"
       >
         <GameIcon name="holdAll" />
@@ -172,7 +194,13 @@ defineExpose({ roll, reset, position });
         :hidden="state.held[id]"
         :aria-pressed="state.held[id]"
         :aria-label="`주사위 ${id + 1}, ${state.dice[id]}`"
-        :disabled="interactive === false || !state.rolls || done || busy"
+        :disabled="
+          interactive === false ||
+          (!state.rolls && !allowInitialHold) ||
+          done ||
+          busy ||
+          lockedDice?.includes(id)
+        "
         @click="drag.click(id, false)"
         @pointerdown="drag.down($event, id, false)"
         @pointermove="drag.move"

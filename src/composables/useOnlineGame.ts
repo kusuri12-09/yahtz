@@ -4,6 +4,11 @@ import type { OnlineRoom } from "../network/roomTransport";
 import { WorkersClient } from "../network/workersRoom";
 import { snapshotSchema } from "../../shared/protocol";
 import type { CommandInput, RoomSnapshot } from "../../shared/protocol";
+import {
+  canManageDice,
+  canRollFor,
+  canRecord,
+} from "../../shared/specialRules";
 
 const TOKEN_KEY = "yacht-online-session";
 function storeSession(value: { token: string; code: string } | null): void {
@@ -55,10 +60,24 @@ export function useOnlineGame() {
     () =>
       status.value === "connected" &&
       snapshot.value?.phase === "playing" &&
-      snapshot.value.activeId === sessionId.value &&
+      canManageDice(snapshot.value, sessionId.value) &&
       !busy.value,
   );
   const isHost = computed(() => snapshot.value?.hostId === sessionId.value);
+  const canRoll = computed(
+    () =>
+      status.value === "connected" &&
+      !!snapshot.value &&
+      !busy.value &&
+      canRollFor(snapshot.value, sessionId.value),
+  );
+  const canScore = computed(
+    () =>
+      status.value === "connected" &&
+      !!snapshot.value &&
+      !busy.value &&
+      canRecord(snapshot.value, sessionId.value),
+  );
   const remaining = computed(() =>
     snapshot.value?.phase === "playing"
       ? Math.max(
@@ -238,6 +257,8 @@ export function useOnlineGame() {
     activePlayer,
     busy,
     canAct,
+    canRoll,
+    canScore,
     isHost,
     remaining,
     enter,

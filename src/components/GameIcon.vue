@@ -19,9 +19,14 @@ defineProps<{
     | "check"
     | "play"
     | "edit"
-    | "warning";
+    | "warning"
+    | "sparkles"
+    | "lock";
 }>();
 const paths = {
+  lock: "M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
+  sparkles:
+    "m12 2 2.5 6.5L21 11l-6.5 2.5L12 20l-2.5-6.5L3 11l6.5-2.5zM20 2v4m-2-2h4M4 18v4m-2-2h4",
   holdAll: "M4 13v7h16v-7M12 3v12m-4-4 4 4 4-4M5 6h2m10 0h2",
   users:
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8m6 10v-2a4 4 0 0 0-3-3.9M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",

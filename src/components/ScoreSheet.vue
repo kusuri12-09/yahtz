@@ -14,11 +14,17 @@ const props = defineProps<{
   rolling: boolean;
   lastCategory: number;
   done: boolean;
+  previewValues?: number[] | undefined;
+  hasResult?: boolean;
 }>();
 defineEmits<{ select: [category: number] }>();
 const total = computed(() => totals(props.state.scores));
 const achieved = computed(() =>
-  props.rolling ? [] : achievedCategories(props.state),
+  props.rolling
+    ? []
+    : achievedCategories(
+        props.hasResult ? { ...props.state, rolls: 1 } : props.state,
+      ),
 );
 const categories = computed(() =>
   CATEGORY_NAMES.map((name, id) => {
@@ -28,7 +34,10 @@ const categories = computed(() =>
       name,
       filled: recorded !== null,
       value:
-        recorded ?? (props.state.rolls ? score(props.state.dice, id) : null),
+        recorded ??
+        (props.state.rolls || props.hasResult
+          ? (props.previewValues?.[id] ?? score(props.state.dice, id))
+          : null),
     };
   }),
 );
@@ -48,7 +57,9 @@ const categories = computed(() =>
           'yacht-achieved': category.id === 11 && achieved.includes(11),
         }"
         :aria-label="`${category.name}${category.value === null ? '' : `, ${category.value}점`}${category.filled ? ', 기록됨' : ''}${achieved.includes(category.id) ? ', 달성' : ''}`"
-        :disabled="category.filled || !state.rolls || busy || done"
+        :disabled="
+          category.filled || (!state.rolls && !hasResult) || busy || done
+        "
         @click="$emit('select', category.id)"
       >
         <span class="symbol" aria-hidden="true">

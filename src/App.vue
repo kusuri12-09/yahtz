@@ -8,7 +8,7 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
-import { canRoll, newGame, score, totals } from "../shared/game";
+import { newGame, score, totals } from "../shared/game";
 import type { DieId, GameState } from "../shared/game";
 import { TURN_SECONDS, roomSettingsSchema } from "../shared/protocol";
 import { useGame } from "./composables/useGame";
@@ -18,6 +18,9 @@ import DiceBoard from "./components/DiceBoard.vue";
 import ScoreSheet from "./components/ScoreSheet.vue";
 import GameIcon from "./components/GameIcon.vue";
 import YachtCelebration from "./components/YachtCelebration.vue";
+import RulesCatalog from "./components/RulesCatalog.vue";
+import SpecialRulePanel from "./components/SpecialRulePanel.vue";
+import { playerTotal, specialScore } from "../shared/specialRules";
 
 const local = useGame();
 const { dark } = local;
@@ -27,10 +30,17 @@ const { nickname } = useProfile();
 const board = useTemplateRef<InstanceType<typeof DiceBoard>>("board");
 const settings = useTemplateRef<HTMLDialogElement>("settings");
 const connection = useTemplateRef<HTMLDialogElement>("connection");
+const rulesCatalog =
+  useTemplateRef<InstanceType<typeof RulesCatalog>>("rulesCatalog");
 const roomSettingsDialog =
   useTemplateRef<HTMLDialogElement>("roomSettingsDialog");
 const memberDialog = useTemplateRef<HTMLDialogElement>("memberDialog");
-const draftSettings = ref({ turnSeconds: 90, maxPlayers: 8 });
+const draftSettings = ref({
+  turnSeconds: 90,
+  maxPlayers: 8,
+  specialRules: false,
+  specialChance: 1,
+});
 const managedPlayer = ref("");
 const managedMember = computed(() =>
   roomState.value?.players.find((player) => player.id === managedPlayer.value),
@@ -104,23 +114,45 @@ const done = computed(() =>
 );
 const rollEnabled = computed(() =>
   roomState.value
-    ? online.canAct.value && !visualBusy.value && canRoll(state.value)
+    ? online.canRoll.value && !visualBusy.value
     : local.rollEnabled.value,
 );
 const sheetDisabled = computed(
   () =>
     busy.value ||
     (roomState.value !== null &&
-      (!online.canAct.value ||
+      (!online.canScore.value ||
         selectedPlayer.value?.id !== roomState.value.activeId)),
 );
-const total = computed(() => totals(sheetState.value.scores));
+const total = computed(() => ({
+  ...totals(sheetState.value.scores),
+  total:
+    roomState.value && selectedPlayer.value
+      ? playerTotal(selectedPlayer.value)
+      : totals(sheetState.value.scores).total,
+}));
+const previewValues = computed(() =>
+  roomState.value
+    ? Array.from({ length: 12 }, (_, id) =>
+        specialScore(
+          state.value.dice,
+          id,
+          roomState.value!.special,
+          roomState.value!.activeId,
+        ),
+      )
+    : undefined,
+);
+const lockedDice = computed(() => {
+  const room = roomState.value;
+  const params = room?.special.targets[room.activeId];
+  return room?.special.rule === "fixed" && params ? [params.lockedDie] : [];
+});
+const formatPoints = (value: number) =>
+  Number(value.toFixed(2)).toLocaleString();
 const best = computed(() =>
   roomState.value
-    ? Math.max(
-        0,
-        ...roomState.value.players.map((player) => totals(player.scores).total),
-      )
+    ? Math.max(0, ...roomState.value.players.map(playerTotal))
     : local.best.value,
 );
 const turn = computed(() =>
@@ -289,7 +321,7 @@ watch(
     if (duration <= 0) return;
     visualBusy.value = true;
     await nextTick();
-    await board.value?.roll(duration);
+    await board.value?.roll(duration, event.held);
     if (roomState.value?.roll?.id === id) visualBusy.value = false;
   },
 );
@@ -322,6 +354,14 @@ onMounted(() => {
     :class="{ complete: done, online: !!roomState }"
   >
     <nav>
+      <button
+        id="special-rules-list"
+        class="icon-button"
+        aria-label="스페셜 룰 리스트"
+        @click="rulesCatalog?.open()"
+      >
+        <GameIcon name="sparkles" />
+      </button>
       <button
         id="online"
         class="icon-button"
@@ -357,10 +397,14 @@ onMounted(() => {
       </svg>
       <div class="scores">
         <div :aria-label="`총점 ${total.total}`">
-          <GameIcon name="score" /><strong id="total">{{ total.total }}</strong>
+          <GameIcon name="score" /><strong id="total">{{
+            formatPoints(total.total)
+          }}</strong>
         </div>
         <div :aria-label="`최고 점수 ${best}`">
-          <GameIcon name="trophy" /><strong id="best">{{ best }}</strong>
+          <GameIcon name="trophy" /><strong id="best">{{
+            formatPoints(best)
+          }}</strong>
         </div>
       </div>
       <div v-if="roomState" class="room-tools">
@@ -408,7 +452,7 @@ onMounted(() => {
           >{{ player.nickname }}</span
         ><GameIcon v-if="waiting && player.ready" name="check" /><strong
           v-else
-          >{{ totals(player.scores).total }}</strong
+          >{{ formatPoints(playerTotal(player)) }}</strong
         ><GameIcon
           v-if="player.id === roomState.hostId"
           class="host-icon"
@@ -421,6 +465,15 @@ onMounted(() => {
         />
       </button>
     </section>
+    <SpecialRulePanel
+      v-if="roomState"
+      :room="roomState"
+      :me="online.sessionId.value"
+      :now="online.serverNow.value"
+      :busy="busy"
+      :connected="status === 'connected'"
+      @command="online.send"
+    />
     <div v-if="roomState && waiting" class="lobby-actions">
       <button
         v-if="isHost"
@@ -473,7 +526,7 @@ onMounted(() => {
           roomState.players.find((player) => player.id === result.playerId)
             ?.nickname
         }}</span
-        ><strong>{{ result.total }}</strong>
+        ><strong>{{ formatPoints(result.total) }}</strong>
       </div>
       <button
         v-if="isHost"
@@ -503,6 +556,8 @@ onMounted(() => {
           :busy="busy"
           :done="done"
           :roll-enabled="rollEnabled"
+          :locked-dice="lockedDice"
+          :allow-initial-hold="!!roomState?.special.turn.borrowed"
           :interactive="
             roomState ? online.canAct.value && !visualBusy : undefined
           "
@@ -539,6 +594,8 @@ onMounted(() => {
         :state="sheetState"
         :busy="sheetDisabled"
         :rolling="busy"
+        :preview-values="previewValues"
+        :has-result="!!roomState?.special.turn.borrowedAll"
         :last-category="lastCategory"
         :done="done"
         @select="select"
@@ -592,6 +649,28 @@ onMounted(() => {
           step="1"
           required
         />
+      </label>
+      <label class="special-toggle"
+        ><span>Special Rule</span
+        ><input
+          id="special-enabled"
+          v-model="draftSettings.specialRules"
+          type="checkbox"
+          role="switch"
+          aria-label="Special Rule"
+      /></label>
+      <label class="room-setting-field" for="special-chance"
+        >등장 확률
+        <select
+          id="special-chance"
+          v-model.number="draftSettings.specialChance"
+          :disabled="!draftSettings.specialRules"
+        >
+          <option :value="1">항상</option>
+          <option :value="0.3">30%</option>
+          <option :value="0.5">50%</option>
+          <option :value="0.7">70%</option>
+        </select>
       </label>
       <div class="settings-actions">
         <button
@@ -716,4 +795,5 @@ onMounted(() => {
       </div>
     </form>
   </dialog>
+  <RulesCatalog ref="rulesCatalog" />
 </template>
