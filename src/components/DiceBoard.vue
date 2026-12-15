@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, useTemplateRef, watch } from "vue";
 import { DIE_IDS } from "../../shared/game";
-import type { DieId, GameState } from "../../shared/game";
+import type { DieId, DieValue, GameState } from "../../shared/game";
 import { DiceSimulation } from "../simulation/diceSimulation";
 import { useDiceDrag } from "../composables/useDiceDrag";
 import DiceFace from "./DiceFace.vue";
@@ -15,6 +15,7 @@ const props = defineProps<{
   rollEnabled: boolean;
   interactive?: boolean | undefined;
   lockedDice?: readonly number[];
+  dieFaces?: readonly (readonly DieValue[])[] | undefined;
   allowInitialHold?: boolean;
 }>();
 const emit = defineEmits<{
@@ -208,7 +209,7 @@ defineExpose({ roll, reset, position });
         @pointercancel="drag.cancel"
         @lostpointercapture="drag.lost"
       >
-        <DiceCube :value="state.dice[id] ?? 1" />
+        <DiceCube :value="state.dice[id] ?? 1" :faces="dieFaces?.[id]" />
       </button>
     </div>
     <div class="roll-controls">
