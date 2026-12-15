@@ -16,6 +16,7 @@ const props = defineProps<{
   done: boolean;
   previewValues?: number[] | undefined;
   hasResult?: boolean;
+  blessingEffect?: { category: number; multiplier: number; key: number } | null;
 }>();
 defineEmits<{ select: [category: number] }>();
 const total = computed(() => totals(props.state.scores));
@@ -62,6 +63,13 @@ const categories = computed(() =>
         "
         @click="$emit('select', category.id)"
       >
+        <span
+          v-if="blessingEffect?.category === category.id"
+          :key="blessingEffect.key"
+          class="blessing-score-effect"
+          role="status"
+          >×{{ blessingEffect.multiplier }}</span
+        >
         <span class="symbol" aria-hidden="true">
           <DiceFace v-if="category.id < 6" :value="category.id + 1" />
           <span v-else-if="category.id === 6" class="sum">Σ</span>

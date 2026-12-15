@@ -75,6 +75,7 @@ export class SpecialRound {
       this.completeRound();
       this.special.round = Math.min(12, this.special.round + 1);
       this.special.completed = [];
+      this.special.calls = {};
       this.special.rule =
         this.state.settings.specialRules &&
         this.random() < this.state.settings.specialChance
@@ -109,6 +110,10 @@ export class SpecialRound {
       }
     }
     this.special.turn = normalSpecialTurn();
+    if (this.special.rule === "weighted") {
+      const faces = this.special.targets[this.state.activeId]!.faces;
+      this.state.dice = DIE_IDS.map((id) => faces[id]![0]!);
+    }
     if (this.special.rule === "fixed") {
       const target = this.special.targets[this.state.activeId]!;
       this.state.dice[target.lockedDie] = target.target as DieValue;
@@ -172,6 +177,10 @@ export class SpecialRound {
       return;
     }
     this.wait("forcedDelegate", others[this.index(others.length)]!.id, now);
+    this.special.calls[this.state.activeId] = {
+      targetId: this.special.turn.actorId,
+      status: "forced",
+    };
   }
   roll(actor: string, now: number, selected?: readonly number[]): void {
     const turn = this.special.turn;
@@ -211,6 +220,8 @@ export class SpecialRound {
       );
       this.animate(selected, now);
       turn.delegated = true;
+      const call = this.special.calls[this.state.activeId];
+      if (call) call.status = "done";
       turn.step = "normal";
       turn.deadline = 0;
       return;
@@ -233,6 +244,8 @@ export class SpecialRound {
     );
     this.state.rolls++;
     if (delegated) {
+      const call = this.special.calls[this.state.activeId];
+      if (call) call.status = "done";
       turn.delegated = true;
       turn.step = "normal";
       turn.deadline = 0;
@@ -262,9 +275,13 @@ export class SpecialRound {
         turn.step === "normal" &&
         this.state.rolls < 3 &&
         this.state.held.some((v) => !v)
-      )
+      ) {
         this.wait("delegate", command.playerId, now);
-      else if (
+        this.special.calls[this.state.activeId] = {
+          targetId: command.playerId,
+          status: "calling",
+        };
+      } else if (
         command.action === "borrow" &&
         this.special.rule === "borrow" &&
         turn.step === "chooseBorrow"

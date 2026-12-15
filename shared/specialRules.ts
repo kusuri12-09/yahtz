@@ -82,6 +82,15 @@ const die = z.union([
 ]);
 const dieIndex = z.number().int().min(0).max(4);
 export const specialStateSchema = z.object({
+  calls: z
+    .record(
+      z.string(),
+      z.object({
+        targetId: z.string(),
+        status: z.enum(["calling", "done", "forced"]),
+      }),
+    )
+    .default({}),
   round: z.number().int().min(0).max(12),
   rule: ruleIdSchema.nullable(),
   completed: z
@@ -143,6 +152,7 @@ export const normalSpecialTurn = (): SpecialState["turn"] => ({
   borrowEndsAt: 0,
 });
 export const newSpecialState = (): SpecialState => ({
+  calls: {},
   round: 0,
   rule: null,
   completed: [],

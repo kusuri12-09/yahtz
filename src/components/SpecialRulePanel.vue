@@ -61,6 +61,25 @@ const hasDuplicateTarget = computed(() => {
   const selected = picks.value.filter((n) => n >= 0);
   return new Set(selected).size !== selected.length;
 });
+const callStatus = (id: string) =>
+  (
+    ({ calling: "호출 중", done: "완료", forced: "강제 호출" }) as Record<
+      string,
+      string
+    >
+  )[special.value.calls[id]?.status ?? ""] ?? "미호출";
+const borrowStatus = computed(
+  () =>
+    ({
+      chooseBorrow: "미선택",
+      borrow: "굴리는 중",
+      borrowPick: borrowBusy.value ? "굴리는 중" : "선택 중",
+      normal: "완료",
+    })[turn.value.step as "normal"] ?? "미선택",
+);
+const preventClose = computed(
+  () => (turn.value.step === "together" && myTurn.value) || borrowBusy.value,
+);
 const stepLabel = computed(
   () =>
     ({
@@ -137,6 +156,7 @@ watch(
     voluntary.value = false;
     if (
       (turn.value.step !== "normal" && myTurn.value) ||
+      turn.value.step === "borrow" ||
       turn.value.step === "borrowPick"
     )
       dialog.value?.showModal();
@@ -145,56 +165,53 @@ watch(
   { immediate: true, flush: "post" },
 );
 watch(dialog, (value) => {
-  if (value && turn.value.step !== "normal" && myTurn.value) value.showModal();
+  if (
+    value &&
+    turn.value.step !== "normal" &&
+    (myTurn.value || ["borrow", "borrowPick"].includes(turn.value.step))
+  )
+    value.showModal();
 });
 </script>
 <template>
   <section
     v-if="room.phase === 'playing' && (rule || special.settlement)"
     class="special-panel"
+    :class="{
+      'event-done':
+        special.rule === 'delegate' && callStatus(room.activeId) === '완료',
+      'event-forced':
+        special.rule === 'delegate' &&
+        callStatus(room.activeId) === '강제 호출',
+    }"
     aria-label="적용 중인 스페셜 룰"
   >
-    <div class="special-heading">
+    <div class="event-bar">
       <button class="special-title" @click="open">
         <GameIcon name="sparkles" /><strong>{{
           rule?.title ?? "올인! 정산"
-        }}</strong></button
-      ><span>{{ special.round }} / 12</span>
-    </div>
-    <div v-if="rule" class="special-status">
-      <span v-if="special.rule === 'fixed' && myParams"
-        >주사위 {{ myParams.lockedDie + 1 }} · {{ myParams.target }} 고정</span
+        }}</strong>
+      </button>
+      <span v-if="special.rule === 'delegate'" class="event-badge"
+        >{{ name(room.activeId) }} · {{ callStatus(room.activeId) }}</span
       >
-      <span v-else-if="special.rule === 'weighted' && myParams"
-        >{{ myParams.target }} · 50% · 주사위
-        {{
-          myParams.faces
-            .flatMap((faces, i) =>
-              faces.filter((v) => v === myParams?.target).length === 3
-                ? [i + 1]
-                : [],
-            )
-            .join(", ")
+      <span v-if="special.rule === 'borrow'" class="event-badge">{{
+        borrowStatus
+      }}</span>
+      <span class="event-spacer" />
+      <strong
+        v-if="special.rule === 'weighted' && myParams"
+        class="event-number"
+        >{{ myParams.target }}</strong
+      >
+      <span v-if="special.rule === 'updown' && myParams" class="event-condition"
+        >Σ {{ myParams.systemDice.reduce((a, b) => a + b, 0) }}
+        {{ special.direction === "high" ? "↑" : "↓" }} / +{{
+          special.bonus
         }}</span
       >
-      <span v-else-if="special.rule === 'blessing' && myParams"
-        >×{{ myParams.multiplier
-        }}{{ myParams.multiplier === 0.5 ? " · 소수점 올림" : "" }}</span
-      >
-      <span v-else-if="special.rule === 'updown' && myParams"
-        >Σ {{ myParams.systemDice.reduce((a, b) => a + b, 0) }}보다
-        {{ direction }} · +{{ special.bonus }}</span
-      >
-      <span v-else-if="special.rule === 'allin'"
-        >{{ direction }} · 라운드 종료 후 정산</span
-      >
-      <span v-else-if="special.rule === 'extreme'">요트 100 · 다른 족보 1</span>
-      <span v-else>{{
-        turn.step === "normal"
-          ? turn.delegated
-            ? "대신 굴리기 완료"
-            : "이벤트 진행"
-          : `${name(turn.actorId)} ${stepLabel}`
+      <span v-if="special.rule === 'allin'" class="event-condition">{{
+        special.direction === "high" ? "가장 큰 합" : "가장 작은 합"
       }}</span>
       <button
         v-if="canDelegate"
@@ -209,14 +226,66 @@ watch(dialog, (value) => {
         호출
       </button>
       <button
-        v-else-if="turn.step !== 'normal'"
+        v-if="
+          special.rule === 'borrow' &&
+          owner &&
+          ['chooseBorrow', 'borrowPick'].includes(turn.step)
+        "
         class="special-action"
         @click="open"
       >
-        {{ myTurn ? "참여" : "보기" }}
+        선택
+      </button>
+      <button class="special-action event-details" @click="open">상세</button>
+    </div>
+  </section>
+  <dialog
+    ref="dialog"
+    id="special-event"
+    aria-label="스페셜 룰 이벤트"
+    @cancel="preventClose && $event.preventDefault()"
+  >
+    <div class="modal-top">
+      <h2>{{ rule?.title ?? "올인!" }}</h2>
+      <button
+        class="icon-button"
+        aria-label="이벤트 창 닫기"
+        :disabled="preventClose"
+        @click="dialog?.close()"
+      >
+        <GameIcon name="close" />
       </button>
     </div>
-    <div v-if="special.settlement" class="special-settlement" role="status">
+    <p>{{ rule?.description }}</p>
+    <div v-if="special.rule === 'delegate'" class="call-history">
+      <p v-if="callStatus(room.activeId) === '미호출'" class="call-warning">
+        호출하지 않으면 3페이즈 후 강제 호출됩니다.
+      </p>
+      <div v-for="p in room.players" :key="p.id">
+        <span>{{ p.nickname }} · {{ callStatus(p.id) }}</span
+        ><strong>{{ name(special.calls[p.id]?.targetId ?? "") || "—" }}</strong>
+      </div>
+      <button
+        v-if="canDelegate && !voluntary"
+        class="special-action modal-call"
+        @click="voluntary = true"
+      >
+        호출
+      </button>
+    </div>
+    <p v-if="special.rule === 'weighted' && myParams">
+      대상 숫자 {{ myParams.target }} · 50% · 주사위
+      {{
+        myParams.faces
+          .flatMap((faces, i) =>
+            faces.filter((v) => v === myParams?.target).length === 3
+              ? [i + 1]
+              : [],
+          )
+          .join(", ")
+      }}
+    </p>
+    <p v-if="special.settlement" class="special-settlement">
       {{ special.settlement.round }}R ·
       {{ special.settlement.winners.map(name).join(", ") }} ·
       {{
@@ -226,20 +295,7 @@ watch(dialog, (value) => {
           ),
         )
       }}점씩
-    </div>
-  </section>
-  <dialog ref="dialog" id="special-event" aria-label="스페셜 룰 이벤트">
-    <div class="modal-top">
-      <h2>{{ rule?.title ?? "올인!" }}</h2>
-      <button
-        class="icon-button"
-        aria-label="이벤트 창 닫기"
-        @click="dialog?.close()"
-      >
-        <GameIcon name="close" />
-      </button>
-    </div>
-    <p>{{ rule?.description }}</p>
+    </p>
     <template v-if="voluntary || (turn.step === 'chooseBorrow' && owner)">
       <label class="room-setting-field"
         >참가자<select id="special-target" v-model="target">
@@ -251,11 +307,11 @@ watch(dialog, (value) => {
       >
       <button
         id="special-call"
-        class="special-action"
+        class="special-action modal-call"
         :disabled="!target || !canSubmit"
         @click="select"
       >
-        호출
+        {{ voluntary ? "호출" : "선택" }}
       </button>
     </template>
     <template v-else>

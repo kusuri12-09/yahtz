@@ -423,6 +423,7 @@ export class Match {
     match.state.settings.specialRules ??= false;
     match.state.settings.specialChance ??= 1;
     match.state.special ??= newSpecialState();
+    match.state.special.calls ??= {};
     for (const player of match.state.players) player.adjustment ??= 0;
     saved.requests.forEach(([id, requests]) =>
       match.requests.set(id, new Set(requests)),

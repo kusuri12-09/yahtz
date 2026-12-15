@@ -71,6 +71,36 @@ function kickPlayer(): void {
 const code = ref(new URL(location.href).searchParams.get("room") ?? "");
 const selected = ref("");
 const visualBusy = ref(false);
+const blessingEffect = ref<{
+  actorId: string;
+  category: number;
+  multiplier: number;
+  key: number;
+} | null>(null);
+let blessingTimer: ReturnType<typeof setTimeout> | undefined;
+onUnmounted(() => clearTimeout(blessingTimer));
+watch(roomState, (current, previous) => {
+  if (!current || !previous || previous.special.rule !== "blessing") return;
+  const before = previous.players.find((p) => p.id === previous.activeId);
+  const after = current.players.find((p) => p.id === previous.activeId);
+  const category =
+    after?.scores.findIndex(
+      (score, i) => score !== null && before?.scores[i] === null,
+    ) ?? -1;
+  if (category < 0) return;
+  clearTimeout(blessingTimer);
+  blessingEffect.value = {
+    actorId: previous.activeId,
+    category,
+    multiplier: previous.special.targets[previous.activeId]?.multiplier ?? 1,
+    key: Date.now(),
+  };
+  blessingTimer = setTimeout(() => {
+    if (selected.value === blessingEffect.value?.actorId)
+      selected.value = roomState.value?.activeId ?? "";
+    blessingEffect.value = null;
+  }, 1800);
+});
 const celebration = ref(0);
 let celebrationTimer: ReturnType<typeof setTimeout> | undefined;
 function clearCelebration(): void {
@@ -307,7 +337,8 @@ watch(
 watch(
   () => roomState.value?.turnId,
   () => {
-    selected.value = roomState.value?.activeId ?? "";
+    selected.value =
+      blessingEffect.value?.actorId ?? roomState.value?.activeId ?? "";
     board.value?.reset();
     visualBusy.value = false;
   },
@@ -557,6 +588,11 @@ onMounted(() => {
           :done="done"
           :roll-enabled="rollEnabled"
           :locked-dice="lockedDice"
+          :die-faces="
+            roomState?.special.rule === 'weighted'
+              ? roomState.special.targets[roomState.activeId]?.faces
+              : undefined
+          "
           :allow-initial-hold="!!roomState?.special.turn.borrowed"
           :interactive="
             roomState ? online.canAct.value && !visualBusy : undefined
@@ -595,6 +631,7 @@ onMounted(() => {
         :busy="sheetDisabled"
         :rolling="busy"
         :preview-values="previewValues"
+        :blessing-effect="blessingEffect"
         :has-result="!!roomState?.special.turn.borrowedAll"
         :last-category="lastCategory"
         :done="done"

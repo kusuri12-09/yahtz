@@ -206,6 +206,10 @@ for (const rule of [
       await expect(f.host.locator(".special-title")).toContainText(
         SPECIAL_RULES.find((r) => r.id === rule)!.title,
       );
+      await expect(
+        f.host.getByRole("button", { name: "상세", exact: true }),
+      ).toHaveCount(1);
+      await expect(f.host.locator(".special-status")).toHaveCount(0);
       await expect(f.guest.locator(".special-title")).toHaveText(
         await f.host.locator(".special-title").innerText(),
       );
@@ -217,6 +221,18 @@ for (const rule of [
       }
       await f.host.locator("#roll").click();
       await expect(f.host.locator("#sheet .category").nth(6)).toBeEnabled();
+      if (rule === "weighted") {
+        const faces = f.match.state.special.targets["0"]!.faces;
+        for (let id = 0; id < 5; id++) {
+          const shown = await f.host
+            .locator(`#dice .die[data-die="${id}"] .cube-side .face`)
+            .evaluateAll((elements) =>
+              elements.map((el) => el.querySelectorAll(".pip").length),
+            );
+          expect(shown[0]).toBe(f.match.state.dice[id]);
+          expect([...shown].sort()).toEqual([...faces[id]!].sort());
+        }
+      }
       const expected = f.match.state.dice.reduce<number>(
         (sum, n) => sum + n,
         0,
@@ -227,14 +243,18 @@ for (const rule of [
         await f.guest.locator("#roll").click();
         await expect(f.guest.locator("#sheet .category").nth(6)).toBeEnabled();
         await f.guest.locator("#sheet .category").nth(6).click();
+        await f.host.getByRole("button", { name: "상세", exact: true }).click();
         await expect(f.host.locator(".special-settlement")).toContainText("1R");
       } else if (rule === "extreme")
         expect(f.match.state.players[0]!.scores[6]).toBe(1);
-      else if (rule === "blessing")
+      else if (rule === "blessing") {
         expect(f.match.state.players[0]!.scores[6]).toBe(
           Math.ceil(expected * 0.5),
         );
-      else expect(f.match.state.players[0]!.scores[6]).not.toBeNull();
+        await expect(f.host.locator(".blessing-score-effect")).toHaveText(
+          "×0.5",
+        );
+      } else expect(f.match.state.players[0]!.scores[6]).not.toBeNull();
       expect(await f.host.locator(".problem").count()).toBe(0);
     } finally {
       await f.close();
@@ -255,6 +275,10 @@ test("선택한 참가자가 대신 굴리며 배치대를 조작할 수 없다"
     await f.guest.locator("#special-roll").click();
     await expect(f.host.locator("#sheet .category").nth(6)).toBeEnabled();
     expect(f.match.state.special.turn.delegated).toBe(true);
+    await expect(f.host.locator(".special-panel")).toHaveClass(/event-done/);
+    await f.host.getByRole("button", { name: "상세", exact: true }).click();
+    await expect(f.host.locator(".call-history")).toContainText("방장 · 완료");
+    await expect(f.host.locator(".call-history")).toContainText("손님");
   } finally {
     await f.close();
   }
@@ -283,6 +307,11 @@ test("대리 미사용 추가 페이즈에서는 주사위를 직접 선택한�
 test("함께 굴리기에서 각자 배정된 주사위를 굴린다", async ({ browser }) => {
   const f = await fixture(browser, "together");
   try {
+    await expect(
+      f.host.getByRole("button", { name: "이벤트 창 닫기" }),
+    ).toBeDisabled();
+    await f.host.keyboard.press("Escape");
+    await expect(f.host.locator("#special-event")).toBeVisible();
     await f.host.locator("#special-roll").click();
     await expect(f.host.locator("#special-event")).toBeHidden();
     await f.guest.locator("#special-roll").click();

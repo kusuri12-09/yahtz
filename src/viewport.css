@@ -1,4 +1,5 @@
 /* Share the available viewport between chrome, players, board and score sheet. */
+
 html,
 body,
 #app {
@@ -497,5 +498,14 @@ dialog {
   }
   .progress {
     margin-top: 3px;
+  }
+}
+@media (min-width: 801px) and (min-height: 501px) {
+  main {
+    --score-extension: calc(min(96dvh, 880px) - min(88dvh, 800px));
+    height: min(96dvh, 880px);
+  }
+  .table-area {
+    padding-bottom: var(--score-extension);
   }
 }
