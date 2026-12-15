@@ -42,6 +42,17 @@ header {
   flex: 0 0 auto;
   min-height: 48px;
   gap: 12px;
+  padding-block: 16px;
+}
+.online header {
+  padding-right: 216px;
+  min-height: 88px;
+}
+.room-tools {
+  position: absolute;
+  top: 46px;
+  right: 0;
+  margin: 0;
 }
 .mark {
   width: 58px;
@@ -59,10 +70,11 @@ header {
   flex: 0 0 auto;
   margin: 0;
   gap: 6px;
+  padding-block: 8px;
 }
 .player {
   min-height: 34px;
-  padding: 8px 10px;
+  padding: 14px 10px;
 }
 .player .host-icon {
   position: static;
@@ -249,6 +261,9 @@ dialog {
   header {
     padding-right: 0;
   }
+  .online header {
+    min-height: 80px;
+  }
   .game-layout {
     grid-template-columns: minmax(0, 1fr) 190px;
     gap: 12px;
@@ -271,6 +286,11 @@ dialog {
   }
   header {
     gap: 6px;
+  }
+  .online header {
+    padding-right: 0;
+    padding-top: 44px;
+    min-height: 0;
   }
   .mark {
     width: 46px;
@@ -295,13 +315,14 @@ dialog {
   }
   .players {
     gap: 4px;
+    padding-block: 4px;
   }
   .player {
     display: grid;
     grid-template-columns: 12px minmax(0, 1fr) 14px;
     grid-template-rows: 12px 14px;
     min-height: 0;
-    padding: 4px 6px;
+    padding: 8px 6px;
     gap: 2px;
   }
   .player .seat {
@@ -410,6 +431,16 @@ dialog {
   }
   header {
     min-height: 36px;
+    padding-block: 4px;
+  }
+  .online header {
+    min-height: 56px;
+  }
+  .room-tools {
+    top: 32px;
+  }
+  .players {
+    padding-block: 2px;
   }
   .mark {
     width: 42px;

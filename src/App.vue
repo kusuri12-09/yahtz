@@ -8,15 +8,16 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
-import { canRoll, newGame, totals } from "../shared/game";
+import { canRoll, newGame, score, totals } from "../shared/game";
 import type { DieId, GameState } from "../shared/game";
-import { MAX_PLAYERS } from "../shared/protocol";
+import { TURN_SECONDS, roomSettingsSchema } from "../shared/protocol";
 import { useGame } from "./composables/useGame";
 import { useOnlineGame } from "./composables/useOnlineGame";
 import { useProfile } from "./composables/useProfile";
 import DiceBoard from "./components/DiceBoard.vue";
 import ScoreSheet from "./components/ScoreSheet.vue";
 import GameIcon from "./components/GameIcon.vue";
+import YachtCelebration from "./components/YachtCelebration.vue";
 
 const local = useGame();
 const { dark } = local;
@@ -26,9 +27,47 @@ const { nickname } = useProfile();
 const board = useTemplateRef<InstanceType<typeof DiceBoard>>("board");
 const settings = useTemplateRef<HTMLDialogElement>("settings");
 const connection = useTemplateRef<HTMLDialogElement>("connection");
+const roomSettingsDialog =
+  useTemplateRef<HTMLDialogElement>("roomSettingsDialog");
+const memberDialog = useTemplateRef<HTMLDialogElement>("memberDialog");
+const draftSettings = ref({ turnSeconds: 90, maxPlayers: 8 });
+const managedPlayer = ref("");
+const managedMember = computed(() =>
+  roomState.value?.players.find((player) => player.id === managedPlayer.value),
+);
+function openRoomSettings(): void {
+  if (!waiting.value || !isHost.value || !roomState.value) return;
+  draftSettings.value = { ...roomState.value.settings };
+  roomSettingsDialog.value?.showModal();
+}
+function saveRoomSettings(): void {
+  const parsed = roomSettingsSchema.safeParse(draftSettings.value);
+  if (!parsed.success) return;
+  online.send({ type: "settings", settings: parsed.data });
+  roomSettingsDialog.value?.close();
+}
+function selectPlayer(id: string): void {
+  selected.value = id;
+  if (waiting.value && isHost.value && id !== me.value?.id) {
+    managedPlayer.value = id;
+    memberDialog.value?.showModal();
+  }
+}
+function kickPlayer(): void {
+  if (managedMember.value)
+    online.send({ type: "kick", playerId: managedMember.value.id });
+  memberDialog.value?.close();
+}
 const code = ref(new URL(location.href).searchParams.get("room") ?? "");
 const selected = ref("");
 const visualBusy = ref(false);
+const celebration = ref(0);
+let celebrationTimer: ReturnType<typeof setTimeout> | undefined;
+function clearCelebration(): void {
+  clearTimeout(celebrationTimer);
+  celebration.value = 0;
+}
+onUnmounted(clearCelebration);
 const copied = ref(false);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
 onUnmounted(() => clearTimeout(copyTimer));
@@ -99,6 +138,11 @@ const lastCategory = computed(() =>
     : local.lastCategory.value,
 );
 const waiting = computed(() => roomState.value?.phase === "waiting");
+watch([waiting, isHost, managedMember], () => {
+  if (!waiting.value || !isHost.value) roomSettingsDialog.value?.close();
+  if (!waiting.value || !isHost.value || !managedMember.value)
+    memberDialog.value?.close();
+});
 const canStart = computed(
   () =>
     isHost.value &&
@@ -134,6 +178,12 @@ function sort(): void {
   if (roomState.value) online.send({ type: "sort", ...online.turnCommand() });
   else local.sort();
 }
+function holdAll(): void {
+  if (roomState.value) {
+    if (online.canAct.value && !visualBusy.value)
+      online.send({ type: "holdAll", ...online.turnCommand() });
+  } else local.holdAll();
+}
 function select(category: number): void {
   if (roomState.value)
     online.send({ type: "score", category, ...online.turnCommand() });
@@ -144,6 +194,7 @@ function move(id: DieId, x: number, y: number): void {
     online.send({ type: "move", id, x, y, ...online.turnCommand() });
 }
 async function restart(): Promise<void> {
+  clearCelebration();
   if (roomState.value) {
     if (done.value && isHost.value) online.send({ type: "rematch" });
     settings.value?.close();
@@ -196,6 +247,20 @@ function closeBackdrop(event: MouseEvent): void {
   )
     dialog.close();
 }
+watch(busy, (value, previous) => {
+  if (value) clearCelebration();
+  if (
+    !value &&
+    previous &&
+    state.value.rolls &&
+    !done.value &&
+    score(state.value.dice, 11) > 0
+  ) {
+    celebration.value = Date.now();
+    celebrationTimer = setTimeout(clearCelebration, 2000);
+  }
+});
+watch(() => roomState.value?.turnId, clearCelebration);
 watch(
   () => roomState.value?.code,
   (value) => {
@@ -331,7 +396,12 @@ onMounted(() => {
         }"
         :data-player="player.id"
         :aria-label="`${player.nickname}, ${player.id === roomState.activeId ? '현재 차례, ' : ''}${player.connected ? '접속 중' : '연결 끊김'}`"
-        @click="selected = player.id"
+        :title="
+          waiting && isHost && player.id !== me?.id
+            ? '참가자 관리'
+            : player.nickname
+        "
+        @click="selectPlayer(player.id)"
       >
         <span class="seat">{{ player.seat + 1 }}</span><span
           class="player-name"
@@ -344,9 +414,23 @@ onMounted(() => {
           class="host-icon"
           name="trophy"
         />
+        <GameIcon
+          v-if="waiting && isHost && player.id !== me?.id"
+          class="manage-icon"
+          name="leave"
+        />
       </button>
     </section>
     <div v-if="roomState && waiting" class="lobby-actions">
+      <button
+        v-if="isHost"
+        id="room-settings"
+        class="icon-button"
+        aria-label="방 설정"
+        @click="openRoomSettings"
+      >
+        <GameIcon name="settings" />
+      </button>
       <button
         id="ready"
         class="icon-button ready-button"
@@ -368,7 +452,8 @@ onMounted(() => {
         <GameIcon name="play" />
       </button>
       <span class="player-count"
-        >{{ roomState.players.length }} / {{ MAX_PLAYERS }}</span
+        >{{ roomState.players.length }} /
+        {{ roomState.settings.maxPlayers }}</span
       >
     </div>
     <section
@@ -379,7 +464,10 @@ onMounted(() => {
       <div
         v-for="result in roomState.ranking"
         :key="result.playerId"
-        :class="{ forfeited: result.forfeited }"
+        :class="{
+          forfeited: result.forfeited,
+          'my-result': result.playerId === me?.id,
+        }"
       >
         <strong>{{ result.rank }}</strong><span>{{
           roomState.players.find((player) => player.id === result.playerId)
@@ -396,6 +484,7 @@ onMounted(() => {
       >
         <GameIcon name="restart" />
       </button>
+      <span v-else class="sr-only">호스트가 재경기를 준비할 수 있습니다.</span>
     </section>
     <div v-show="!waiting" class="game-layout">
       <div class="table-area">
@@ -419,25 +508,123 @@ onMounted(() => {
           "
           @hold="hold"
           @sort="sort"
+          @hold-all="holdAll"
           @roll="roll"
           @move="move"
         />
+        <YachtCelebration v-if="celebration" :key="celebration" />
+        <section
+          v-if="done && !roomState"
+          class="local-result"
+          aria-label="최종 결과"
+        >
+          <GameIcon name="trophy" />
+          <strong id="final-score" :aria-label="`최종 점수 ${total.total}점`">{{
+            total.total
+          }}</strong>
+          <span class="result-best" :aria-label="`최고 점수 ${best}점`"
+            ><GameIcon name="trophy" />{{ best }}</span
+          >
+          <button
+            id="retry"
+            class="icon-button"
+            aria-label="다시 플레이"
+            @click="restart"
+          >
+            <GameIcon name="restart" />
+          </button>
+        </section>
       </div>
       <ScoreSheet
         :state="sheetState"
         :busy="sheetDisabled"
+        :rolling="busy"
         :last-category="lastCategory"
         :done="done"
         @select="select"
       />
     </div>
-    <div v-if="problem" class="problem" role="alert">
+    <div v-if="problem" class="problem" role="alert" :title="problem">
       <GameIcon name="warning" /><span class="sr-only">{{ problem }}</span
       ><button class="icon-button" aria-label="알림 닫기" @click="problem = ''">
         <GameIcon name="close" />
       </button>
     </div>
   </main>
+  <dialog
+    id="room-settings-modal"
+    ref="roomSettingsDialog"
+    aria-label="방 설정"
+    @click="closeBackdrop"
+  >
+    <form @submit.prevent="saveRoomSettings">
+      <div class="modal-top">
+        <h2>방 설정</h2>
+        <button
+          type="button"
+          class="icon-button"
+          aria-label="방 설정 닫기"
+          @click="roomSettingsDialog?.close()"
+        >
+          <GameIcon name="close" />
+        </button>
+      </div>
+      <label class="room-setting-field" for="turn-seconds"
+        >턴당 대기 시간
+        <select id="turn-seconds" v-model.number="draftSettings.turnSeconds">
+          <option
+            v-for="seconds in TURN_SECONDS"
+            :key="seconds"
+            :value="seconds"
+          >
+            {{ seconds }}초
+          </option>
+        </select>
+      </label>
+      <label class="room-setting-field" for="max-players"
+        >최대 인원 수
+        <input
+          id="max-players"
+          v-model.number="draftSettings.maxPlayers"
+          type="number"
+          :min="Math.max(2, roomState?.players.length ?? 2)"
+          max="8"
+          step="1"
+          required
+        />
+      </label>
+      <div class="settings-actions">
+        <button
+          id="save-room-settings"
+          class="icon-button"
+          aria-label="방 설정 저장"
+          type="submit"
+        >
+          <GameIcon name="check" />
+        </button>
+      </div>
+    </form>
+  </dialog>
+  <dialog
+    id="member-modal"
+    ref="memberDialog"
+    aria-label="참가자 관리"
+    @click="closeBackdrop"
+  >
+    <div class="modal-top">
+      <h2>{{ managedMember?.nickname }}</h2>
+      <button
+        class="icon-button"
+        aria-label="참가자 관리 닫기"
+        @click="memberDialog?.close()"
+      >
+        <GameIcon name="close" />
+      </button>
+    </div>
+    <button id="kick-player" class="kick-action" @click="kickPlayer">
+      <GameIcon name="leave" />내보내기
+    </button>
+  </dialog>
   <dialog
     id="settings-modal"
     ref="settings"
