@@ -31,6 +31,11 @@ test("방 설정, 내보내기 후 재입장과 재경기 코드 교체", async 
     await expect(guest.locator("#room-settings")).toHaveCount(0);
     await guest.locator("#ready").click();
     await host.locator("#room-settings").click();
+    await expect(host.locator("#special-chance")).toBeDisabled();
+    await host.locator("#special-enabled").check();
+    await expect(host.locator("#special-chance")).toBeEnabled();
+    await host.locator("#special-chance").selectOption("0.7");
+    await host.locator("#special-enabled").uncheck();
     const saveRight = await host
       .locator("#save-room-settings")
       .evaluate((button) => button.getBoundingClientRect().right);
