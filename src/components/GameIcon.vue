@@ -7,6 +7,7 @@ defineProps<{
     | "restart"
     | "close"
     | "sort"
+    | "holdAll"
     | "roll"
     | "score"
     | "trophy"
@@ -21,6 +22,7 @@ defineProps<{
     | "warning";
 }>();
 const paths = {
+  holdAll: "M4 13v7h16v-7M12 3v12m-4-4 4 4 4-4M5 6h2m10 0h2",
   users:
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8m6 10v-2a4 4 0 0 0-3-3.9M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
   plus: "M12 5v14M5 12h14",

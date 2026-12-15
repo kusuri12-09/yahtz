@@ -87,6 +87,23 @@ export function canRoll(state: GameState): boolean {
   return state.rolls < 3 && !isComplete(state) && !state.held.every(Boolean);
 }
 
+export function achievedCategories(state: GameState): number[] {
+  if (!state.rolls || isComplete(state)) return [];
+  return [7, 8, 9, 10, 11].filter(
+    (category) =>
+      state.scores[category] === null && score(state.dice, category) > 0,
+  );
+}
+
+export function holdAllDice(state: GameState): GameState {
+  if (!state.rolls || isComplete(state)) return state;
+  return sortRack({
+    ...state,
+    held: DIE_IDS.map(() => true),
+    rackSlots: [...DIE_IDS],
+  });
+}
+
 export function holdDie(
   state: GameState,
   id: DieId,

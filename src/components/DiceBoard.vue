@@ -18,6 +18,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   hold: [id: DieId, held: boolean, slot?: number];
   sort: [];
+  holdAll: [];
   roll: [];
   move: [id: DieId, x: number, y: number];
 }>();
@@ -148,6 +149,15 @@ defineExpose({ roll, reset, position });
           <DiceFace v-if="id !== null" :value="state.dice[id] ?? 1" />
         </button>
       </div>
+      <button
+        id="hold-all"
+        class="icon-button"
+        aria-label="모든 주사위 배치대에 올리고 숫자순 정렬"
+        :disabled="interactive === false || busy || done || !state.rolls"
+        @click="$emit('holdAll')"
+      >
+        <GameIcon name="holdAll" />
+      </button>
     </div>
     <div id="dice" ref="stage">
       <button

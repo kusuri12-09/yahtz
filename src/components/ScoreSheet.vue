@@ -1,16 +1,25 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { CATEGORY_NAMES, score, totals } from "../../shared/game";
+import {
+  achievedCategories,
+  CATEGORY_NAMES,
+  score,
+  totals,
+} from "../../shared/game";
 import type { GameState } from "../../shared/game";
 import DiceFace from "./DiceFace.vue";
 const props = defineProps<{
   state: GameState;
   busy: boolean;
+  rolling: boolean;
   lastCategory: number;
   done: boolean;
 }>();
 defineEmits<{ select: [category: number] }>();
 const total = computed(() => totals(props.state.scores));
+const achieved = computed(() =>
+  props.rolling ? [] : achievedCategories(props.state),
+);
 const categories = computed(() =>
   CATEGORY_NAMES.map((name, id) => {
     const recorded = props.state.scores[id] ?? null;
@@ -35,8 +44,10 @@ const categories = computed(() =>
           filled: category.filled,
           preview: !category.filled,
           last: category.id === lastCategory,
+          achieved: achieved.includes(category.id),
+          'yacht-achieved': category.id === 11 && achieved.includes(11),
         }"
-        :aria-label="`${category.name}${category.value === null ? '' : `, ${category.value}점`}${category.filled ? ', 기록됨' : ''}`"
+        :aria-label="`${category.name}${category.value === null ? '' : `, ${category.value}점`}${category.filled ? ', 기록됨' : ''}${achieved.includes(category.id) ? ', 달성' : ''}`"
         :disabled="category.filled || !state.rolls || busy || done"
         @click="$emit('select', category.id)"
       >

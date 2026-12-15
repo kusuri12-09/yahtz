@@ -106,6 +106,8 @@ test("여덟 브라우저가 연결하고 호스트 시작 후 상대의 굴리�
     await expect(other.page.locator('#rack-slots [data-die="3"]')).toHaveCount(
       1,
     );
+    await host.page.locator("#hold-all").click();
+    await expect(other.page.locator(".rack-slot.occupied")).toHaveCount(5);
     await host.page.locator("#sheet .category").nth(6).click();
     await expect(other.page.locator("#roll")).toBeEnabled();
     await expect(host.page.locator("#roll")).toBeDisabled();

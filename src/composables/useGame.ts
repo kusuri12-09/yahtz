@@ -2,6 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
 import {
   canRoll,
   holdDie,
+  holdAllDice,
   isComplete,
   newGame,
   recordScore,
@@ -100,6 +101,9 @@ export function useGame() {
   function sort(): void {
     if (!busy.value) state.value = sortRack(state.value);
   }
+  function holdAll(): void {
+    if (!busy.value) state.value = holdAllDice(state.value);
+  }
   function select(category: number): void {
     if (busy.value) return;
     const next = recordScore(state.value, category);
@@ -136,6 +140,7 @@ export function useGame() {
     lastCategory,
     hold,
     sort,
+    holdAll,
     select,
     beginRoll,
     finishRoll,
