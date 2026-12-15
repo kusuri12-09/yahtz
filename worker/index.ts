@@ -21,6 +21,7 @@ interface SavedRoom {
 }
 interface Attachment {
   id: string | null;
+  entryCode: string | null;
   joinedAt: number;
   rateStart: number;
   count: number;
@@ -43,6 +44,28 @@ const json = (value: unknown, status = 200) =>
 const sameOrigin = (request: Request) =>
   !request.headers.get("Origin") ||
   request.headers.get("Origin") === new URL(request.url).origin;
+const directory = (env: Env) =>
+  env.ROOMS.get(env.ROOMS.idFromName("room-code-directory"));
+async function allocateCode(env: Env, target: string): Promise<string> {
+  const response = await directory(env).fetch(
+    new Request(`https://directory/allocate?target=${target}`, {
+      method: "POST",
+    }),
+  );
+  if (!response.ok) throw new Error("방 코드를 만들 수 없습니다.");
+  return ((await response.json()) as { code: string }).code;
+}
+async function releaseCode(
+  env: Env,
+  code: string,
+  target: string,
+): Promise<void> {
+  await directory(env).fetch(
+    new Request(`https://directory/release?code=${code}&target=${target}`, {
+      method: "POST",
+    }),
+  );
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -53,23 +76,43 @@ export default {
       if (!sameOrigin(request))
         return json({ error: "허용되지 않은 출처입니다." }, 403);
       if (url.pathname === "/api/rooms" && request.method === "POST") {
-        for (let attempt = 0; attempt < 8; attempt++) {
-          const random = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-          const code = String(100000 + (random % 900000));
-          const room = env.ROOMS.get(env.ROOMS.idFromName(code));
-          const response = await room.fetch(
-            new Request(`https://room/init?code=${code}`, { method: "POST" }),
-          );
-          if (response.ok) return json({ code }, 201);
-        }
+        const id = env.ROOMS.newUniqueId();
+        const code = await allocateCode(env, id.toString());
+        const room = env.ROOMS.get(id);
+        const response = await room.fetch(
+          new Request(`https://room/init?code=${code}`, { method: "POST" }),
+        );
+        if (response.ok) return json({ code }, 201);
+        await releaseCode(env, code, id.toString());
         return json(
           { error: "방을 만들 수 없습니다. 다시 시도해 주세요." },
           503,
         );
       }
       const code = /^\/api\/rooms\/(\d{6})\/connect$/.exec(url.pathname)?.[1];
-      if (code && request.headers.get("Upgrade")?.toLowerCase() === "websocket")
-        return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
+      if (
+        code &&
+        request.headers.get("Upgrade")?.toLowerCase() === "websocket"
+      ) {
+        const resolved = await directory(env).fetch(
+          new Request(`https://directory/resolve?code=${code}`),
+        );
+        // Rooms created before the code directory used their code as the DO name.
+        if (!resolved.ok)
+          return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
+        const { target } = (await resolved.json()) as { target: string };
+        return env.ROOMS.get(env.ROOMS.idFromString(target)).fetch(request);
+      }
+      const sessionRoom = /^\/api\/sessions\/([a-f0-9]{64})\/connect$/.exec(
+        url.pathname,
+      )?.[1];
+      if (
+        sessionRoom &&
+        request.headers.get("Upgrade")?.toLowerCase() === "websocket"
+      )
+        return env.ROOMS.get(env.ROOMS.idFromString(sessionRoom)).fetch(
+          request,
+        );
       return json({ error: "요청을 찾을 수 없습니다." }, 404);
     }
     return env.ASSETS.fetch(request);
@@ -138,6 +181,42 @@ export class GameRoom extends DurableObject<Env> {
   }
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (this.ctx.id.equals(this.env.ROOMS.idFromName("room-code-directory"))) {
+      const target = url.searchParams.get("target") ?? "";
+      const code = url.searchParams.get("code") ?? "";
+      if (
+        url.pathname === "/allocate" &&
+        request.method === "POST" &&
+        /^[a-f0-9]{64}$/.test(target)
+      ) {
+        return this.ctx.blockConcurrencyWhile(async () => {
+          for (let attempt = 0; attempt < 32; attempt++) {
+            const candidate = String(
+              100000 +
+                ((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 900000),
+            );
+            if (await this.ctx.storage.get(`code:${candidate}`)) continue;
+            await this.ctx.storage.put(`code:${candidate}`, target);
+            return json({ code: candidate });
+          }
+          return json({ error: "방 코드가 부족합니다." }, 503);
+        });
+      }
+      if (/^\d{6}$/.test(code)) {
+        const current = await this.ctx.storage.get<string>(`code:${code}`);
+        if (url.pathname === "/resolve")
+          return current ? json({ target: current }) : json({}, 404);
+        if (
+          url.pathname === "/release" &&
+          request.method === "POST" &&
+          current === target
+        ) {
+          await this.ctx.storage.delete(`code:${code}`);
+          return json({ ok: true });
+        }
+      }
+      return json({}, 404);
+    }
     if (url.pathname === "/init" && request.method === "POST") {
       if (this.match) return json({ error: "이미 사용 중인 코드입니다." }, 409);
       const code = url.searchParams.get("code") ?? "";
@@ -158,6 +237,8 @@ export class GameRoom extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({
       id: null,
+      entryCode:
+        /^\/api\/rooms\/(\d{6})\/connect$/.exec(url.pathname)?.[1] ?? null,
       joinedAt: Date.now(),
       rateStart: Date.now(),
       count: 0,
@@ -199,6 +280,8 @@ export class GameRoom extends DurableObject<Env> {
     try {
       if (a.id === null) {
         const hello = helloSchema.parse(raw);
+        if (!hello.token && a.entryCode !== this.match.state.code)
+          throw new Error("사용할 수 없는 입장 코드입니다.");
         let session: Session;
         if (hello.token) {
           const existing = this.sessions.find(
@@ -233,6 +316,7 @@ export class GameRoom extends DurableObject<Env> {
           type: "welcome",
           sessionId: session.id,
           token: session.token,
+          roomId: this.ctx.id.toString(),
           code: this.match.state.code,
           snapshot: this.match.snapshot(now),
         });
@@ -251,7 +335,51 @@ export class GameRoom extends DurableObject<Env> {
         socket.close(1000, "방에서 나갔습니다.");
         return;
       } else {
-        this.match.command(a.id, commandSchema.parse(raw), now);
+        const command = commandSchema.parse(raw);
+        const previousPhase = this.match.state.phase;
+        const beforeRematch =
+          command.type === "rematch" ? this.match.persist() : null;
+        this.match.command(a.id, command, now);
+        if (command.type === "kick") {
+          this.sessions = this.sessions.filter(
+            (session) => session.id !== command.playerId,
+          );
+          for (const target of this.ctx.getWebSockets()) {
+            const info = this.attachment(target);
+            if (info.id !== command.playerId) continue;
+            this.send(target, {
+              type: "problem",
+              message:
+                "방장에 의해 내보내졌습니다. 코드로 다시 입장할 수 있습니다.",
+            });
+            target.serializeAttachment({ ...info, id: null });
+            target.close(4005, "방장에 의해 내보내졌습니다.");
+          }
+        }
+        if (
+          command.type === "rematch" &&
+          previousPhase === "finished" &&
+          this.match.state.phase === "waiting"
+        ) {
+          this.sessions = this.sessions.filter((session) =>
+            this.match?.state.players.some(
+              (player) => player.id === session.id,
+            ),
+          );
+          const old = this.match.state.code;
+          try {
+            this.match.state.code = await allocateCode(
+              this.env,
+              this.ctx.id.toString(),
+            );
+          } catch (error) {
+            if (beforeRematch)
+              this.match = Match.restore(beforeRematch, randomDie);
+            throw error;
+          }
+          await this.save();
+          await releaseCode(this.env, old, this.ctx.id.toString());
+        }
         await this.save();
       }
       this.broadcast();
@@ -292,6 +420,11 @@ export class GameRoom extends DurableObject<Env> {
       !this.ctx.getWebSockets().length &&
       now - this.updatedAt >= 599000
     ) {
+      await releaseCode(
+        this.env,
+        this.match.state.code,
+        this.ctx.id.toString(),
+      );
       this.match = null;
       await this.ctx.storage.deleteAll();
       return;

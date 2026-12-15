@@ -1,5 +1,16 @@
 import { z } from "zod";
 export const MAX_PLAYERS = 8;
+export const TURN_SECONDS = [60, 90, 120, 180, 300] as const;
+export const roomSettingsSchema = z.object({
+  turnSeconds: z.union([
+    z.literal(60),
+    z.literal(90),
+    z.literal(120),
+    z.literal(180),
+    z.literal(300),
+  ]),
+  maxPlayers: z.number().int().min(2).max(MAX_PLAYERS),
+});
 
 export const nicknameSchema = z
   .string()
@@ -28,6 +39,8 @@ export const commandSchema = z.intersection(
     z.object({ type: z.literal("ready"), ready: z.boolean() }),
     z.object({ type: z.literal("start") }),
     z.object({ type: z.literal("rematch") }),
+    z.object({ type: z.literal("settings"), settings: roomSettingsSchema }),
+    z.object({ type: z.literal("kick"), playerId: z.string().min(1).max(128) }),
     z.object({
       type: z.literal("roll"),
       turnId: z.number().int().nonnegative(),
@@ -43,6 +56,11 @@ export const commandSchema = z.intersection(
     }),
     z.object({
       type: z.literal("sort"),
+      turnId: z.number().int().nonnegative(),
+      rollId: z.number().int().nonnegative(),
+    }),
+    z.object({
+      type: z.literal("holdAll"),
       turnId: z.number().int().nonnegative(),
       rollId: z.number().int().nonnegative(),
     }),
@@ -70,6 +88,7 @@ export const snapshotSchema = z.object({
   code: z.string().regex(/^\d{6}$/),
   phase: z.enum(["waiting", "playing", "finished"]),
   hostId: z.string(),
+  settings: roomSettingsSchema.default({ turnSeconds: 90, maxPlayers: 8 }),
   players: z
     .array(
       z.object({

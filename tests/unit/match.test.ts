@@ -29,6 +29,60 @@ const turn = (match: Match) => ({
   rollId: match.state.rollId,
 });
 describe("온라인 방", () => {
+  it("방장만 설정할 수 있고 인원 제한과 다음 턴 시간이 적용된다", () => {
+    const match = new Match("123456", () => 2);
+    for (const id of ["0", "1", "2"]) match.join(id, id, 0);
+    const settings = { turnSeconds: 60 as const, maxPlayers: 3 };
+    expect(() => command(match, "1", { type: "settings", settings })).toThrow();
+    expect(() =>
+      command(match, "0", {
+        type: "settings",
+        settings: { ...settings, maxPlayers: 2 },
+      }),
+    ).toThrow();
+    command(match, "1", { type: "ready", ready: true });
+    command(match, "0", { type: "settings", settings });
+    expect(match.state.players.every((player) => !player.ready)).toBe(true);
+    expect(() => match.join("3", "", 0)).toThrow();
+    for (const id of ["0", "1", "2"])
+      command(match, id, { type: "ready", ready: true });
+    command(match, "0", { type: "start" }, 2000);
+    expect(match.state.deadline).toBe(62000);
+    expect(() => command(match, "0", { type: "settings", settings })).toThrow();
+    expect(() =>
+      command(match, "0", { type: "kick", playerId: "1" }),
+    ).toThrow();
+    const restored = Match.restore(match.persist(), () => 2);
+    restored.tick(62000);
+    expect(restored.state.deadline).toBe(122000);
+  });
+  it("추방 권한을 검사하고 추방된 참가자의 코드 재입장을 허용한다", () => {
+    const match = new Match("123456", () => 2);
+    match.join("0", "방장", 0);
+    match.join("1", "손님", 0);
+    expect(() =>
+      command(match, "1", { type: "kick", playerId: "0" }),
+    ).toThrow();
+    expect(() =>
+      command(match, "0", { type: "kick", playerId: "0" }),
+    ).toThrow();
+    command(match, "0", { type: "kick", playerId: "1" });
+    expect(match.state.players.map((player) => player.id)).toEqual(["0"]);
+    expect(() => match.connected("1", true, 2000)).toThrow();
+    match.join("new-session", "손님", 0);
+    expect(match.state.players).toHaveLength(2);
+  });
+  it("허용되지 않은 방 설정을 거부한다", () => {
+    for (const settings of [
+      { turnSeconds: 30, maxPlayers: 8 },
+      { turnSeconds: 60, maxPlayers: 9 },
+      { turnSeconds: 90, maxPlayers: 2.5 },
+    ])
+      expect(
+        commandSchema.safeParse({ type: "settings", requestId: "x", settings })
+          .success,
+      ).toBe(false);
+  });
   it("최대 여덟 명과 무작위 닉네임을 지원하고 아홉 번째 입장을 거부한다", () => {
     const match = new Match("123456", () => 1);
     for (let i = 0; i < MAX_PLAYERS; i++) match.join(String(i), "", 0.2);

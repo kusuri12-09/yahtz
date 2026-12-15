@@ -3,9 +3,19 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { Server } from "@colyseus/core";
 import { WebSocketTransport } from "@colyseus/ws-transport";
-import { YahtzeeRoom } from "./rooms/YahtzeeRoom";
+import { roomCodes, YahtzeeRoom } from "./rooms/YahtzeeRoom";
 
 const app = express();
+app.get("/api/room-codes/:code", (request, response) => {
+  response.setHeader("Access-Control-Allow-Origin", "*");
+  response.setHeader("Cache-Control", "no-store");
+  const roomId = roomCodes.get(request.params.code);
+  if (!roomId) {
+    response.status(404).json({ error: "방을 찾을 수 없습니다." });
+    return;
+  }
+  response.json({ roomId });
+});
 app.get("/health", (_request, response) => {
   response.json({ ok: true });
 });

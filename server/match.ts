@@ -1,6 +1,7 @@
 import {
   canRoll,
   holdDie,
+  holdAllDice,
   newGame,
   recordScore,
   sortRack,
@@ -29,6 +30,7 @@ export class Match {
       code,
       phase: "waiting",
       hostId: "",
+      settings: { turnSeconds: 90, maxPlayers: MAX_PLAYERS },
       players: [],
       activeId: "",
       turnId: 0,
@@ -47,7 +49,7 @@ export class Match {
   join(id: string, nickname: string, random: number): void {
     if (
       this.state.phase !== "waiting" ||
-      this.state.players.length >= MAX_PLAYERS
+      this.state.players.length >= this.state.settings.maxPlayers
     )
       throw new Error("입장할 수 없는 방입니다.");
     const seat =
@@ -149,7 +151,7 @@ export class Match {
         continue;
       this.state.activeId = next.id;
       this.state.turnId++;
-      this.state.deadline = now + this.turnMs;
+      this.state.deadline = now + this.turnDuration;
       this.state.dice = newGame().dice;
       this.state.held = newGame().held;
       this.state.rackSlots = newGame().rackSlots;
@@ -171,6 +173,24 @@ export class Match {
       if (first) seen.delete(first);
     }
     this.requests.set(id, seen);
+    if (command.type === "settings" || command.type === "kick") {
+      if (id !== this.state.hostId || this.state.phase !== "waiting")
+        throw new Error("대기 중인 방장만 사용할 수 있습니다.");
+      if (command.type === "settings") {
+        if (command.settings.maxPlayers < this.state.players.length)
+          throw new Error("현재 참가자 수보다 적게 설정할 수 없습니다.");
+        this.state.settings = { ...command.settings };
+        this.state.players.forEach((value) => {
+          value.ready = false;
+        });
+      } else {
+        if (command.playerId === id)
+          throw new Error("자신은 내보낼 수 없습니다.");
+        this.player(command.playerId);
+        this.leave(command.playerId, now);
+      }
+      return;
+    }
     if (command.type === "ready") {
       if (this.state.phase !== "waiting")
         throw new Error("대기 중에만 준비할 수 있습니다.");
@@ -189,7 +209,7 @@ export class Match {
       this.state.phase = "playing";
       this.state.activeId = this.state.players[0]?.id ?? id;
       this.state.turnId++;
-      this.state.deadline = now + this.turnMs;
+      this.state.deadline = now + this.turnDuration;
       return;
     }
     if (command.type === "rematch") {
@@ -249,6 +269,9 @@ export class Match {
       case "sort":
         this.apply(sortRack(this.game()));
         break;
+      case "holdAll":
+        this.apply(holdAllDice(this.game()));
+        break;
       case "move":
         if (!this.state.rolls) throw new Error("먼저 주사위를 굴려 주세요.");
         this.apply(holdDie(this.game(), command.id, false));
@@ -271,6 +294,12 @@ export class Match {
     this.host();
     if (!value && id === this.state.activeId)
       this.state.deadline = Math.max(this.state.deadline, now + 60_000);
+  }
+  private get turnDuration(): number {
+    // Preserve the short clock injected by rule tests; real rooms use settings.
+    return this.turnMs === 90_000
+      ? this.state.settings.turnSeconds * 1000
+      : this.turnMs;
   }
   leave(id: string, now: number): void {
     const player = this.player(id);

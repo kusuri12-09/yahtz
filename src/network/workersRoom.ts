@@ -18,7 +18,7 @@ export class WorkersRoom implements OnlineRoom {
   private readonly leaves = new Set<() => void>();
   private readonly errors = new Set<(code: number, message?: string) => void>();
   private constructor(
-    readonly roomId: string,
+    public roomId: string,
     private readonly endpoint: string,
     private readonly nickname: string,
   ) {}
@@ -36,7 +36,10 @@ export class WorkersRoom implements OnlineRoom {
   }
   private connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const url = new URL(`/api/rooms/${this.roomId}/connect`, this.endpoint);
+      const url = new URL(
+        `/api/${this.roomId.length === 64 ? "sessions" : "rooms"}/${this.roomId}/connect`,
+        this.endpoint,
+      );
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       const socket = new WebSocket(url);
       this.socket = socket;
@@ -82,6 +85,8 @@ export class WorkersRoom implements OnlineRoom {
           ) {
             const snapshot = snapshotSchema.parse(raw.snapshot);
             const isReconnect = this.sessionId !== "";
+            if ("roomId" in raw && typeof raw.roomId === "string")
+              this.roomId = raw.roomId;
             this.sessionId = raw.sessionId;
             this.reconnectionToken = `${this.roomId}:${raw.token}`;
             this.state = { snapshot: JSON.stringify(snapshot) };
@@ -119,7 +124,7 @@ export class WorkersRoom implements OnlineRoom {
         }
       };
       socket.onerror = () => fail("방에 연결할 수 없습니다.");
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         clearTimeout(timeout);
         clearInterval(this.heartbeat);
         if (!welcomed) {
@@ -127,6 +132,11 @@ export class WorkersRoom implements OnlineRoom {
           return;
         }
         if (this.stopped) return;
+        if (event.code === 4005) {
+          this.stopped = true;
+          this.leaves.forEach((callback) => callback());
+          return;
+        }
         this.drops.forEach((callback) => callback());
         this.retryStart ||= Date.now();
         this.retry();

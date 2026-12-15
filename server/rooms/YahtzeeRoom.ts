@@ -12,20 +12,27 @@ import { Match } from "../match";
 
 export const RoomState = schema({ snapshot: t.string() });
 export type RoomState = InstanceType<typeof RoomState>;
-const codes = new Set<string>();
+export const roomCodes = new Map<string, string>();
 
 export class YahtzeeRoom extends Room<{ state: RoomState }> {
   override maxClients = MAX_PLAYERS;
   override state = new RoomState();
   private match!: Match;
   private readonly rates = new Map<string, { start: number; count: number }>();
+  private allocateCode(): string {
+    let code: string;
+    do {
+      code = String(randomInt(100000, 1000000));
+    } while (roomCodes.has(code) || code === this.match?.state.code);
+    roomCodes.set(code, this.roomId);
+    return code;
+  }
   override onCreate(): void {
     let code: string;
     do {
       code = String(randomInt(100000, 1000000));
-    } while (codes.has(code));
-    codes.add(code);
-    this.roomId = code;
+    } while (roomCodes.has(code));
+    roomCodes.set(code, this.roomId);
     this.match = new Match(code, () => randomInt(1, 7) as DieValue);
     this.patchRate = 30;
     this.onMessage("command", (client, raw: unknown) => {
@@ -46,7 +53,30 @@ export class YahtzeeRoom extends Room<{ state: RoomState }> {
         return;
       }
       try {
+        const previousPhase = this.match.state.phase;
         this.match.command(client.sessionId, parsed.data, now);
+        if (parsed.data.type === "settings")
+          this.maxClients = this.match.state.settings.maxPlayers;
+        if (parsed.data.type === "kick") {
+          const targetId = parsed.data.playerId;
+          const target = this.clients.find(
+            (value) => value.sessionId === targetId,
+          );
+          target?.send(
+            "problem",
+            "방장에 의해 내보내졌습니다. 코드로 다시 입장할 수 있습니다.",
+          );
+          void target?.leave(4005);
+        }
+        if (
+          parsed.data.type === "rematch" &&
+          previousPhase === "finished" &&
+          this.match.state.phase === "waiting"
+        ) {
+          const old = this.match.state.code;
+          this.match.state.code = this.allocateCode();
+          roomCodes.delete(old);
+        }
         this.publish();
       } catch (error: unknown) {
         client.send(
@@ -64,11 +94,22 @@ export class YahtzeeRoom extends Room<{ state: RoomState }> {
     // A bounded room snapshot keeps protocol/versioning independent of Schema classes.
     this.state.snapshot = JSON.stringify(this.match.snapshot(Date.now()));
     if (this.match.state.phase === "waiting") {
-      if (this.locked && this.match.state.players.length < MAX_PLAYERS)
+      if (
+        this.locked &&
+        this.match.state.players.length < this.match.state.settings.maxPlayers
+      )
         void this.unlock();
     } else if (!this.locked) void this.lock();
   }
   override onJoin(client: Client, options: unknown): void {
+    if (
+      this.match.state.players.length > 0 &&
+      (typeof options !== "object" ||
+        options === null ||
+        !("code" in options) ||
+        options.code !== this.match.state.code)
+    )
+      throw new Error("사용할 수 없는 입장 코드입니다.");
     const input =
       typeof options === "object" && options !== null && "nickname" in options
         ? options.nickname
@@ -80,6 +121,10 @@ export class YahtzeeRoom extends Room<{ state: RoomState }> {
     this.publish();
   }
   override onDrop(client: Client): void {
+    if (
+      !this.match.state.players.some((value) => value.id === client.sessionId)
+    )
+      return;
     this.match.connected(client.sessionId, false, Date.now());
     this.allowReconnection(client, 60);
     this.publish();
@@ -97,6 +142,6 @@ export class YahtzeeRoom extends Room<{ state: RoomState }> {
     this.publish();
   }
   override onDispose(): void {
-    codes.delete(this.roomId);
+    roomCodes.delete(this.match.state.code);
   }
 }

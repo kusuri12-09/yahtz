@@ -70,7 +70,10 @@ export function useOnlineGame() {
 
   function saveToken(): void {
     if (room)
-      storeSession({ token: room.reconnectionToken, code: room.roomId });
+      storeSession({
+        token: room.reconnectionToken,
+        code: snapshot.value?.code ?? room.roomId,
+      });
   }
   function bind(joined: OnlineRoom): void {
     if (disposed) {
@@ -90,6 +93,7 @@ export function useOnlineGame() {
         offset.value = Date.now() - parsed.serverTime;
         now.value = Date.now();
         snapshot.value = parsed;
+        saveToken();
       } catch {
         problem.value = "서버 상태를 읽을 수 없습니다.";
       }
@@ -113,6 +117,9 @@ export function useOnlineGame() {
       snapshot.value = null;
       sessionId.value = "";
       storeSession(null);
+      const url = new URL(location.href);
+      url.searchParams.delete("room");
+      history.replaceState(null, "", url);
     });
     joined.onError((_code, message) => {
       problem.value = message ?? "연결에 문제가 있습니다.";
@@ -129,7 +136,7 @@ export function useOnlineGame() {
           ? await workersClient.joinById(code, { nickname })
           : await workersClient.create("yahtzee", { nickname })
         : code
-          ? await client.joinById<{ snapshot: string }>(code, { nickname })
+          ? await joinCode(code, nickname)
           : await client.create<{ snapshot: string }>("yahtzee", { nickname });
       bind(joined);
       return true;
@@ -139,6 +146,17 @@ export function useOnlineGame() {
         error instanceof Error ? error.message : "방에 연결할 수 없습니다.";
       return false;
     }
+  }
+  async function joinCode(code: string, nickname: string): Promise<OnlineRoom> {
+    const response = await fetch(
+      new URL(`/api/room-codes/${encodeURIComponent(code)}`, endpoint),
+    );
+    if (!response.ok) throw new Error("방을 찾을 수 없습니다.");
+    const resolved = (await response.json()) as { roomId: string };
+    return client.joinById<{ snapshot: string }>(resolved.roomId, {
+      nickname,
+      code,
+    });
   }
   function send(command: CommandInput): void {
     if (!room || status.value !== "connected") return;
