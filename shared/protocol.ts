@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { newSpecialState, specialStateSchema } from "./specialRules";
 export const MAX_PLAYERS = 8;
 export const TURN_SECONDS = [60, 90, 120, 180, 300] as const;
 export const roomSettingsSchema = z.object({
@@ -10,6 +11,10 @@ export const roomSettingsSchema = z.object({
     z.literal(300),
   ]),
   maxPlayers: z.number().int().min(2).max(MAX_PLAYERS),
+  specialRules: z.boolean().default(false),
+  specialChance: z
+    .union([z.literal(1), z.literal(0.3), z.literal(0.5), z.literal(0.7)])
+    .default(1),
 });
 
 export const nicknameSchema = z
@@ -32,7 +37,7 @@ const dieValue = z.union([
   z.literal(5),
   z.literal(6),
 ]);
-const scores = z.array(z.number().int().min(0).max(50).nullable()).length(12);
+const scores = z.array(z.number().int().min(0).max(1000).nullable()).length(12);
 export const commandSchema = z.intersection(
   z.object({ requestId: z.string().min(1).max(64) }),
   z.discriminatedUnion("type", [
@@ -41,6 +46,25 @@ export const commandSchema = z.intersection(
     z.object({ type: z.literal("rematch") }),
     z.object({ type: z.literal("settings"), settings: roomSettingsSchema }),
     z.object({ type: z.literal("kick"), playerId: z.string().min(1).max(128) }),
+    z.object({
+      type: z.literal("specialSelect"),
+      action: z.enum(["delegate", "borrow"]),
+      playerId: z.string().min(1).max(128),
+      turnId: z.number().int(),
+      rollId: z.number().int(),
+    }),
+    z.object({
+      type: z.literal("specialRoll"),
+      ids: z.array(dieId).min(1).max(5),
+      turnId: z.number().int(),
+      rollId: z.number().int(),
+    }),
+    z.object({
+      type: z.literal("borrowTake"),
+      picks: z.array(z.object({ source: dieId, target: dieId })).max(5),
+      turnId: z.number().int(),
+      rollId: z.number().int(),
+    }),
     z.object({
       type: z.literal("roll"),
       turnId: z.number().int().nonnegative(),
@@ -88,7 +112,13 @@ export const snapshotSchema = z.object({
   code: z.string().regex(/^\d{6}$/),
   phase: z.enum(["waiting", "playing", "finished"]),
   hostId: z.string(),
-  settings: roomSettingsSchema.default({ turnSeconds: 90, maxPlayers: 8 }),
+  settings: roomSettingsSchema.default({
+    turnSeconds: 90,
+    maxPlayers: 8,
+    specialRules: false,
+    specialChance: 1,
+  }),
+  special: specialStateSchema.default(newSpecialState),
   players: z
     .array(
       z.object({
@@ -103,6 +133,7 @@ export const snapshotSchema = z.object({
         connected: z.boolean(),
         forfeited: z.boolean(),
         scores,
+        adjustment: z.number().finite().default(0),
         lastCategory: z.number().int().min(-1).max(11),
       }),
     )

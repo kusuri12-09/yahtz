@@ -1,15 +1,15 @@
 import {
-  canRoll,
   holdDie,
   holdAllDice,
   newGame,
   recordScore,
   sortRack,
-  totals,
 } from "../shared/game";
 import type { DieValue, GameState } from "../shared/game";
 import { MAX_PLAYERS, RANDOM_NICKNAMES } from "../shared/protocol";
 import type { Command, Player, RoomSnapshot } from "../shared/protocol";
+import { newSpecialState, playerTotal } from "../shared/specialRules";
+import { SpecialRound } from "./specialRound";
 
 const positions = () =>
   Array.from({ length: 5 }, (_, i) => ({
@@ -18,19 +18,27 @@ const positions = () =>
   }));
 export class Match {
   readonly state: RoomSnapshot;
+  private special!: SpecialRound;
   private readonly requests = new Map<string, Set<string>>();
   constructor(
     code: string,
-    private readonly randomDie: () => DieValue,
+    randomDie: () => DieValue,
     private readonly duration = 1850,
     private readonly turnMs = 90_000,
+    random: () => number = Math.random,
   ) {
     const game = newGame();
     this.state = {
       code,
       phase: "waiting",
       hostId: "",
-      settings: { turnSeconds: 90, maxPlayers: MAX_PLAYERS },
+      settings: {
+        turnSeconds: 90,
+        maxPlayers: MAX_PLAYERS,
+        specialRules: false,
+        specialChance: 1,
+      },
+      special: newSpecialState(),
       players: [],
       activeId: "",
       turnId: 0,
@@ -45,6 +53,7 @@ export class Match {
       serverTime: 0,
       ranking: [],
     };
+    this.special = new SpecialRound(this.state, randomDie, random, duration);
   }
   join(id: string, nickname: string, random: number): void {
     if (
@@ -69,6 +78,7 @@ export class Match {
       forfeited: false,
       scores: newGame().scores,
       lastCategory: -1,
+      adjustment: 0,
     });
     if (!this.state.hostId) this.state.hostId = id;
   }
@@ -113,22 +123,23 @@ export class Match {
     const ordered = [...this.state.players].sort(
       (a, b) =>
         Number(a.forfeited) - Number(b.forfeited) ||
-        totals(b.scores).total - totals(a.scores).total,
+        playerTotal(b) - playerTotal(a),
     );
     let rank = 1;
     this.state.ranking = ordered.map((player, index) => {
       const previous = ordered[index - 1];
-      const total = totals(player.scores).total;
+      const total = playerTotal(player);
       if (
         previous &&
         (previous.forfeited !== player.forfeited ||
-          totals(previous.scores).total !== total)
+          playerTotal(previous) !== total)
       )
         rank = index + 1;
       return { playerId: player.id, rank, total, forfeited: player.forfeited };
     });
   }
   private advance(now: number): void {
+    this.special.completeRound();
     const active = this.activePlayers();
     if (
       active.length <= 1 ||
@@ -158,6 +169,7 @@ export class Match {
       this.state.rolls = 0;
       this.state.positions = positions();
       this.state.roll = null;
+      this.special.beginTurn(now);
       break;
     }
   }
@@ -179,7 +191,11 @@ export class Match {
       if (command.type === "settings") {
         if (command.settings.maxPlayers < this.state.players.length)
           throw new Error("현재 참가자 수보다 적게 설정할 수 없습니다.");
-        this.state.settings = { ...command.settings };
+        this.state.settings = {
+          ...command.settings,
+          specialRules: command.settings.specialRules ?? false,
+          specialChance: command.settings.specialChance ?? 1,
+        };
         this.state.players.forEach((value) => {
           value.ready = false;
         });
@@ -210,6 +226,7 @@ export class Match {
       this.state.activeId = this.state.players[0]?.id ?? id;
       this.state.turnId++;
       this.state.deadline = now + this.turnDuration;
+      this.special.beginTurn(now);
       return;
     }
     if (command.type === "rematch") {
@@ -223,6 +240,7 @@ export class Match {
         value.forfeited = false;
         value.scores = newGame().scores;
         value.lastCategory = -1;
+        value.adjustment = 0;
       });
       this.state.phase = "waiting";
       this.state.activeId = "";
@@ -233,54 +251,87 @@ export class Match {
       this.state.ranking = [];
       this.state.deadline = 0;
       this.state.turnId++;
+      this.state.special = newSpecialState();
       return;
     }
     if (
       this.state.phase !== "playing" ||
-      id !== this.state.activeId ||
       command.turnId !== this.state.turnId ||
       command.rollId !== this.state.rollId ||
-      now >= this.state.deadline ||
+      now >=
+        Math.max(
+          this.state.deadline,
+          this.state.special.turn.step !== "normal"
+            ? this.state.special.turn.deadline
+            : 0,
+        ) ||
       (this.state.roll && now < this.state.roll.endsAt)
     )
       throw new Error("차례 또는 게임 상태가 변경됐습니다.");
+    if (this.special.handle(id, command, now)) return;
+    if (command.type === "roll") {
+      this.special.roll(id, now);
+      return;
+    }
+    if (id !== this.state.activeId || this.state.special.turn.step !== "normal")
+      throw new Error("현재 차례의 참가자만 조작할 수 있습니다.");
+    if (
+      (command.type === "hold" || command.type === "move") &&
+      this.special.locked(command.id)
+    )
+      throw new Error("스페셜 룰로 고정된 주사위는 변경할 수 없습니다.");
+    const initialBorrow = this.state.special.turn.borrowed && !this.state.rolls;
     switch (command.type) {
-      case "roll": {
-        if (!canRoll(this.game())) throw new Error("더 굴릴 수 없습니다.");
-        this.state.dice = this.state.dice.map((value, i) =>
-          this.state.held[i] ? value : this.randomDie(),
-        );
-        this.state.rolls++;
-        this.state.rollId++;
-        this.state.roll = {
-          id: this.state.rollId,
-          startsAt: now,
-          endsAt: now + this.duration,
-          dice: [...this.state.dice],
-          held: [...this.state.held],
-        };
-        break;
-      }
       case "hold":
         this.apply(
-          holdDie(this.game(), command.id, command.held, command.slot),
+          holdDie(
+            initialBorrow ? { ...this.game(), rolls: 1 } : this.game(),
+            command.id,
+            command.held,
+            command.slot,
+          ),
         );
+        if (initialBorrow) this.state.rolls = 0;
         break;
       case "sort":
         this.apply(sortRack(this.game()));
         break;
       case "holdAll":
-        this.apply(holdAllDice(this.game()));
+        this.apply(
+          holdAllDice(
+            initialBorrow ? { ...this.game(), rolls: 1 } : this.game(),
+          ),
+        );
+        if (initialBorrow) this.state.rolls = 0;
         break;
       case "move":
-        if (!this.state.rolls) throw new Error("먼저 주사위를 굴려 주세요.");
-        this.apply(holdDie(this.game(), command.id, false));
+        if (!this.state.rolls && !initialBorrow)
+          throw new Error("먼저 주사위를 굴려 주세요.");
+        this.apply(
+          holdDie(
+            initialBorrow ? { ...this.game(), rolls: 1 } : this.game(),
+            command.id,
+            false,
+          ),
+        );
+        if (initialBorrow) this.state.rolls = 0;
         this.state.positions[command.id] = { x: command.x, y: command.y };
         break;
       case "score": {
-        const game = this.game(),
+        if (
+          this.state.special.rule === "delegate" &&
+          !this.state.special.turn.delegated
+        ) {
+          throw new Error("대신 굴리기 또는 추가 굴리기를 먼저 완료해 주세요.");
+        }
+        const game =
+            initialBorrow && this.state.special.turn.borrowedAll
+              ? { ...this.game(), rolls: 1 }
+              : this.game(),
           next = recordScore(game, command.category);
         if (next === game) throw new Error("선택할 수 없는 족보입니다.");
+        next.scores[command.category] = this.special.award(command.category);
+        this.special.recordResult();
         player.lastCategory = command.category;
         this.apply(next);
         this.advance(now);
@@ -318,21 +369,47 @@ export class Match {
       this.advance(now);
   }
   tick(now: number): boolean {
-    if (this.state.phase !== "playing" || now < this.state.deadline)
+    if (this.state.phase !== "playing") return false;
+    if (this.state.roll && now < this.state.roll.endsAt) return false;
+    if (this.special.auto(now)) return true;
+    if (now < this.state.deadline) return false;
+    if (this.state.special.turn.step !== "normal") {
       return false;
+    }
+    if (
+      this.state.special.rule === "delegate" &&
+      !this.state.special.turn.delegated
+    ) {
+      this.special.forceDelegate(now);
+      this.state.deadline = now + 15_000 + this.duration;
+      return true;
+    }
     const player = this.player(this.state.activeId);
     if (!this.state.rolls) {
-      this.state.dice = this.state.dice.map(() => this.randomDie());
-      this.state.rolls = 1;
+      this.special.roll(this.state.activeId, now);
     }
     const category = player.scores.findIndex((value) => value === null);
-    this.apply(recordScore(this.game(), category));
+    const next = recordScore(this.game(), category);
+    next.scores[category] = this.special.award(category);
+    this.special.recordResult();
+    this.apply(next);
     player.lastCategory = category;
     this.advance(now);
     return true;
   }
   snapshot(now: number): RoomSnapshot {
     return { ...this.state, serverTime: now };
+  }
+  nextDeadline(now: number): number {
+    const times = [
+      this.state.special.turn.step !== "normal" &&
+      this.state.special.turn.deadline
+        ? this.state.special.turn.deadline
+        : this.state.deadline,
+    ].filter((value) => value > 0);
+    if (this.state.roll && this.state.roll.endsAt > now)
+      return Math.max(Math.min(...times), this.state.roll.endsAt);
+    return Math.min(...times);
   }
   persist(): PersistedMatch {
     return {
@@ -343,6 +420,10 @@ export class Match {
   static restore(saved: PersistedMatch, randomDie: () => DieValue): Match {
     const match = new Match(saved.state.code, randomDie);
     Object.assign(match.state, saved.state);
+    match.state.settings.specialRules ??= false;
+    match.state.settings.specialChance ??= 1;
+    match.state.special ??= newSpecialState();
+    for (const player of match.state.players) player.adjustment ??= 0;
     saved.requests.forEach(([id, requests]) =>
       match.requests.set(id, new Set(requests)),
     );

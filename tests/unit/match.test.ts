@@ -32,7 +32,12 @@ describe("온라인 방", () => {
   it("방장만 설정할 수 있고 인원 제한과 다음 턴 시간이 적용된다", () => {
     const match = new Match("123456", () => 2);
     for (const id of ["0", "1", "2"]) match.join(id, id, 0);
-    const settings = { turnSeconds: 60 as const, maxPlayers: 3 };
+    const settings = {
+      turnSeconds: 60 as const,
+      maxPlayers: 3,
+      specialRules: false,
+      specialChance: 1 as const,
+    };
     expect(() => command(match, "1", { type: "settings", settings })).toThrow();
     expect(() =>
       command(match, "0", {

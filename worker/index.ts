@@ -159,7 +159,7 @@ export class GameRoom extends DurableObject<Env> {
       .filter((session) => session.expiresAt > 0)
       .map((session) => session.expiresAt);
     if (this.match.state.phase === "playing")
-      times.push(this.match.state.deadline);
+      times.push(this.match.nextDeadline(Date.now()));
     for (const socket of this.ctx.getWebSockets()) {
       const a = this.attachment(socket);
       if (a.id === null) times.push(a.joinedAt + 10000);
