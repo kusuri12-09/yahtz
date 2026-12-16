@@ -246,3 +246,22 @@ describe("온라인 방", () => {
     ).toBe(false);
   });
 });
+
+
+it("진행 중 닉네임 변경은 차례와 점수를 유지한다", () => {
+  const match = started();
+  const before = {
+    turn: match.state.turnId,
+    active: match.state.activeId,
+    scores: [...match.state.players[1]!.scores],
+  };
+  command(match, "1", { type: "nickname", nickname: "바뀐고래" });
+  expect(match.state.players[1]!.nickname).toBe("바뀐고래");
+  expect(match.state.turnId).toBe(before.turn);
+  expect(match.state.activeId).toBe(before.active);
+  expect(match.state.players[1]!.scores).toEqual(before.scores);
+  expect(
+    commandSchema.safeParse({ type: "nickname", requestId: "n", nickname: " " })
+      .success,
+  ).toBe(false);
+});

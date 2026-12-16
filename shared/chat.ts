@@ -27,6 +27,7 @@ export const chatContentSchema = z.discriminatedUnion("kind", [
 export const chatSendSchema = z.object({
   requestId: z.string().min(1).max(64),
   content: chatContentSchema,
+  replyTo: z.string().min(1).max(128).optional(),
 });
 export const chatMessageSchema = chatSendSchema.extend({
   id: z.string(),
@@ -34,6 +35,14 @@ export const chatMessageSchema = chatSendSchema.extend({
   playerId: z.string(),
   nickname: z.string(),
   sentAt: z.number(),
+  reply: z
+    .object({
+      id: z.string(),
+      playerId: z.string(),
+      nickname: z.string(),
+      content: chatContentSchema,
+    })
+    .optional(),
 });
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 export type ChatContent = z.infer<typeof chatContentSchema>;
@@ -72,6 +81,11 @@ export class RoomChat {
       ).length >= 5
     )
       throw new Error("채팅은 5초에 5번까지 보낼 수 있습니다.");
+    const target = input.data.replyTo
+      ? this.history.find((message) => message.id === input.data.replyTo)
+      : undefined;
+    if (input.data.replyTo && !target)
+      throw new Error("답장할 메시지가 최근 기록에 없습니다.");
     const message: ChatMessage = {
       ...input.data,
       id: crypto.randomUUID(),
@@ -79,8 +93,37 @@ export class RoomChat {
       playerId: player.id,
       nickname: player.nickname,
       sentAt: now,
+      ...(target
+        ? {
+            reply: {
+              id: target.id,
+              playerId: target.playerId,
+              nickname: target.nickname,
+              content: target.content,
+            },
+          }
+        : {}),
     };
     this.history = [...this.history, message].slice(-100);
     return { message, duplicate: false };
   }
+}
+
+export function chatEntries(messages: ChatMessage[]) {
+  let groupStart = 0;
+  return messages.map((message, index) => {
+    const previous = messages[index - 1];
+    const showMeta =
+      !previous ||
+      previous.playerId !== message.playerId ||
+      previous.nickname !== message.nickname ||
+      message.sentAt - groupStart >= 60000;
+    if (showMeta) groupStart = message.sentAt;
+    return { message, showMeta };
+  });
+}
+export function chatSummary(content: ChatContent): string {
+  return content.kind === "text"
+    ? content.text
+    : `[${EMOJIS.find((emoji) => emoji.id === content.emojiId)?.label ?? "이모티콘"}]`;
 }

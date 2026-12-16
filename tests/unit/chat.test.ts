@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RoomChat, chatSendSchema } from "../../shared/chat";
+import { RoomChat, chatSendSchema, chatEntries } from "../../shared/chat";
 const player = { id: "p1", nickname: "수달", connected: true };
 const input = (id: string) => ({
   requestId: id,
@@ -63,5 +63,45 @@ describe("room chat", () => {
       new RoomChat(chat.history).accept(input("next"), player, 700000).message
         .seq,
     ).toBe(111);
+  });
+});
+
+describe("chat replies and grouping", () => {
+  it("derives reply snapshots from room history and rejects unknown references", () => {
+    const chat = new RoomChat();
+    const original = chat.accept(input("original"), player, 1000).message;
+    const response = chat.accept(
+      {
+        ...input("reply"),
+        replyTo: original.id,
+        reply: { nickname: "forged" },
+      },
+      { ...player, id: "p2" },
+      1001,
+    ).message;
+    expect(response.reply).toEqual({
+      id: original.id,
+      playerId: player.id,
+      nickname: player.nickname,
+      content: original.content,
+    });
+    expect(() =>
+      chat.accept({ ...input("bad"), replyTo: "missing" }, player, 1002),
+    ).toThrow(/최근 기록/);
+  });
+  it("groups only consecutive messages within an anchored minute", () => {
+    const chat = new RoomChat();
+    chat.accept(input("1"), player, 1000);
+    chat.accept(input("2"), player, 40000);
+    chat.accept(input("3"), player, 61000);
+    chat.accept(input("4"), { ...player, id: "p2" }, 62000);
+    chat.accept(input("5"), player, 63000);
+    expect(chatEntries(chat.history).map((entry) => entry.showMeta)).toEqual([
+      true,
+      false,
+      true,
+      true,
+      true,
+    ]);
   });
 });

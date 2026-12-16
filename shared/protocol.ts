@@ -45,6 +45,7 @@ export const commandSchema = z.intersection(
   z.discriminatedUnion("type", [
     z.object({ type: z.literal("ready"), ready: z.boolean() }),
     z.object({ type: z.literal("start") }),
+    z.object({ type: z.literal("nickname"), nickname: nicknameSchema.min(1) }),
     z.object({ type: z.literal("rematch") }),
     z.object({ type: z.literal("settings"), settings: roomSettingsSchema }),
     z.object({ type: z.literal("kick"), playerId: z.string().min(1).max(128) }),

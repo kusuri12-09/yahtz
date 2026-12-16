@@ -176,7 +176,7 @@ export class Match {
   }
   command(id: string, command: Command, now: number): void {
     const player = this.player(id);
-    if (!player.connected || player.forfeited)
+    if (!player.connected || (player.forfeited && command.type !== "nickname"))
       throw new Error("현재 조작할 수 없습니다.");
     const seen = this.requests.get(id) ?? new Set<string>();
     if (seen.has(command.requestId)) return;
@@ -186,6 +186,10 @@ export class Match {
       if (first) seen.delete(first);
     }
     this.requests.set(id, seen);
+    if (command.type === "nickname") {
+      player.nickname = command.nickname;
+      return;
+    }
     if (command.type === "settings" || command.type === "kick") {
       if (id !== this.state.hostId || this.state.phase !== "waiting")
         throw new Error("대기 중인 방장만 사용할 수 있습니다.");

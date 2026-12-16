@@ -24,6 +24,7 @@ function storeSession(value: { token: string; code: string } | null): void {
 }
 export function useOnlineGame() {
   const messages = ref<ChatMessage[]>([]);
+  const liveMessages = ref<ChatMessage[]>([]);
   const chatProblem = ref("");
   const reactions = ref<Record<string, ChatMessage>>({});
   function receiveChat(raw: unknown, live = false): void {
@@ -31,6 +32,7 @@ export function useOnlineGame() {
     if (!parsed.success || messages.value.some((m) => m.id === parsed.data.id))
       return;
     const message = parsed.data;
+    if (live) liveMessages.value = [...liveMessages.value, message].slice(-5);
     messages.value = [...messages.value, message]
       .sort((a, b) => a.seq - b.seq)
       .slice(-100);
@@ -121,6 +123,7 @@ export function useOnlineGame() {
       return;
     }
     messages.value = [];
+    liveMessages.value = [];
     reactions.value = {};
     chatProblem.value = "";
     room = joined;
@@ -176,12 +179,13 @@ export function useOnlineGame() {
       if (room !== joined) return;
       if (code === 4005)
         problem.value =
-          "방에서 내보내졌습니다. 방장이 퇴장 처리했습니다. 같은 초대 코드로 다시 입장할 수 있습니다.";
+          "방에서 내보내졌습니다. 같은 초대 코드로 다시 입장할 수 있습니다.";
       else if (code !== 1000)
         problem.value = `연결 종료 (${code}): 방과의 연결이 종료되었으며 재접속하지 못했습니다. 인터넷 연결과 방 상태를 확인한 뒤 코드로 다시 입장해 주세요.`;
       status.value = "offline";
       room = null;
       messages.value = [];
+      liveMessages.value = [];
       reactions.value = {};
       snapshot.value = null;
       sessionId.value = "";
@@ -240,11 +244,12 @@ export function useOnlineGame() {
       rollId: snapshot.value?.rollId ?? 0,
     };
   }
-  function sendChat(content: ChatContent): boolean {
+  function sendChat(content: ChatContent, replyTo?: string): boolean {
     if (!room || status.value !== "connected") return false;
     const parsed = chatSendSchema.safeParse({
       requestId: crypto.randomUUID(),
       content,
+      replyTo,
     });
     if (!parsed.success) {
       chatProblem.value = "채팅은 1~200자로 입력해 주세요.";
@@ -256,6 +261,7 @@ export function useOnlineGame() {
   }
   async function leave(): Promise<void> {
     messages.value = [];
+    liveMessages.value = [];
     reactions.value = {};
     chatProblem.value = "";
     const previous = room;
@@ -318,6 +324,7 @@ export function useOnlineGame() {
   });
   return {
     messages,
+    liveMessages,
     chatProblem,
     reactions,
     sendChat,
