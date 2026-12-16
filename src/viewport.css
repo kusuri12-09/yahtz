@@ -257,12 +257,18 @@ dialog {
     height: 100dvh;
   }
   nav {
-    position: static;
+    position: absolute;
   }
   header {
-    padding-right: 0;
+    padding-right: 154px;
+    padding-block: 0;
+    align-items: flex-start;
   }
   .online header {
+    padding-right: 154px;
+    min-height: 48px;
+  }
+  .online:has(.room-tools) > header {
     min-height: 80px;
   }
   .game-layout {
@@ -289,16 +295,28 @@ dialog {
     gap: 6px;
   }
   .online header {
-    padding-right: 0;
-    padding-top: 44px;
+    padding-right: 124px;
+    padding-top: 0;
     min-height: 0;
   }
+  header {
+    padding-right: 124px;
+  }
+  nav {
+    gap: 2px;
+  }
+  nav .icon-button {
+    width: 28px;
+    height: 28px;
+  }
   .mark {
-    width: 46px;
+    width: 38px;
     height: 42px;
+    flex-shrink: 0;
   }
   .scores > div {
-    padding: 4px 10px;
+    min-width: 44px;
+    padding: 4px 6px;
   }
   .scores strong {
     font-size: 18px;

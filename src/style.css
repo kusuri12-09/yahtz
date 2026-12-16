@@ -749,6 +749,8 @@ nav {
   display: none;
 }
 #settings-modal {
+  width: min(360px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
   padding: 20px;
   border: 0;
   border-radius: 16px;
@@ -989,7 +991,8 @@ nav {
   gap: 12px;
   background: var(--panel);
   border-radius: 10px;
-  padding: 12px;
+  height: 48px;
+  padding: 4px 12px;
   margin-bottom: 18px;
 }
 .nickname-field svg {
@@ -1033,11 +1036,11 @@ nav {
   font-size: 18px;
   font-weight: 700;
 }
-#entry-nickname::placeholder {
+.nickname-field input::placeholder {
   color: #8b857c;
   opacity: 1;
 }
-[data-theme="dark"] #entry-nickname::placeholder {
+[data-theme="dark"] .nickname-field input::placeholder {
   color: #aaa399;
 }
 #entry-code {

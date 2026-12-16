@@ -10,11 +10,16 @@ import {
 } from "vue";
 import { newGame, score, totals } from "../shared/game";
 import type { DieId, GameState } from "../shared/game";
-import { TURN_SECONDS, roomSettingsSchema } from "../shared/protocol";
+import {
+  TURN_SECONDS,
+  roomSettingsSchema,
+  nicknameSchema,
+} from "../shared/protocol";
 import { useGame } from "./composables/useGame";
 import { useOnlineGame } from "./composables/useOnlineGame";
 import { useProfile } from "./composables/useProfile";
 import DiceBoard from "./components/DiceBoard.vue";
+import TurnToast from "./components/TurnToast.vue";
 import ChatPanel from "./components/ChatPanel.vue";
 import { emojiAsset } from "../shared/chat";
 import ScoreSheet from "./components/ScoreSheet.vue";
@@ -30,6 +35,55 @@ const { dark } = local;
 const online = useOnlineGame();
 const { snapshot: roomState, status, problem, me, isHost, remaining } = online;
 const { nickname } = useProfile();
+const nicknameError = ref("");
+const nicknameSaved = ref(false);
+function saveNickname(): void {
+  const parsed = nicknameSchema.min(1).safeParse(nickname.value);
+  if (!parsed.success) {
+    nicknameError.value = "닉네임을 1~20자로 입력해 주세요.";
+    return;
+  }
+  if (roomState.value && status.value !== "connected") {
+    nicknameError.value = "연결된 후 다시 시도해 주세요.";
+    return;
+  }
+  nickname.value = parsed.data;
+  nicknameError.value = "";
+  nicknameSaved.value = !roomState.value;
+  if (roomState.value) online.send({ type: "nickname", nickname: parsed.data });
+}
+watch(
+  nickname,
+  () => {
+    nicknameSaved.value = false;
+    nicknameError.value = "";
+  },
+  { flush: "sync" },
+);
+watch(
+  () => me.value?.nickname,
+  (value) => {
+    if (value === nickname.value) nicknameSaved.value = true;
+  },
+);
+const turnNotice = ref<{ key: string; nickname: string } | null>(null);
+watch(
+  () => [roomState.value?.phase, roomState.value?.turnId] as const,
+  ([phase, turnId], previous) => {
+    if (phase !== "playing") {
+      turnNotice.value = null;
+      return;
+    }
+    if (previous?.[0] === phase && previous?.[1] === turnId) return;
+    const state = roomState.value!;
+    turnNotice.value = {
+      key: `${state.code}:${turnId}`,
+      nickname:
+        state.players.find((player) => player.id === state.activeId)
+          ?.nickname ?? "참가자",
+    };
+  },
+);
 const board = useTemplateRef<InstanceType<typeof DiceBoard>>("board");
 const settings = useTemplateRef<HTMLDialogElement>("settings");
 const connection = useTemplateRef<HTMLDialogElement>("connection");
@@ -510,27 +564,31 @@ onMounted(() => {
         "
         @click="selectPlayer(player.id)"
       >
-        <img
-          v-if="
-            online.reactions.value[player.id]?.content.kind === 'emoji' &&
-            online.serverNow.value - online.reactions.value[player.id]!.sentAt <
-              3000
-          "
-          class="player-reaction"
-          :src="
-            emojiAsset(
-              (
-                online.reactions.value[player.id]!.content as {
-                  kind: 'emoji';
-                  emojiId: import('../shared/chat').EmojiId;
-                }
-              ).emojiId,
-            )
-          "
-          alt="이모티콘 반응"
-          width="64"
-          height="64"
-        />
+        <Transition name="player-reaction">
+          <img
+            v-if="
+              online.reactions.value[player.id]?.content.kind === 'emoji' &&
+              online.serverNow.value -
+                online.reactions.value[player.id]!.sentAt <
+                3000
+            "
+            :key="online.reactions.value[player.id]!.id"
+            class="player-reaction"
+            :src="
+              emojiAsset(
+                (
+                  online.reactions.value[player.id]!.content as {
+                    kind: 'emoji';
+                    emojiId: import('../shared/chat').EmojiId;
+                  }
+                ).emojiId,
+              )
+            "
+            alt="이모티콘 반응"
+            width="64"
+            height="64"
+          />
+        </Transition>
         <span class="seat">{{ player.seat + 1 }}</span><span
           class="player-name"
           >{{ player.nickname }}</span
@@ -798,14 +856,42 @@ onMounted(() => {
     aria-label="설정"
     @click="closeBackdrop"
   >
-    <label class="nickname-field"
-      ><GameIcon name="edit" /><input
+    <div class="modal-top settings-heading">
+      <h2>설정</h2>
+      <button
+        id="close-settings"
+        class="icon-button"
+        aria-label="설정 닫기"
+        @click="settings?.close()"
+      >
+        <GameIcon name="close" />
+      </button>
+    </div>
+    <div class="nickname-field">
+      <GameIcon name="edit" /><input
         id="nickname"
         v-model="nickname"
         aria-label="기본 닉네임"
+        placeholder="닉네임 입력..."
         maxlength="20"
         autocomplete="nickname"
-    /></label>
+        @keydown.enter.prevent="saveNickname"
+      /><button
+        id="save-nickname"
+        class="icon-button"
+        aria-label="닉네임 변경 확인"
+        :disabled="!!roomState && status !== 'connected'"
+        @click="saveNickname"
+      >
+        <GameIcon name="check" />
+      </button>
+    </div>
+    <p v-if="nicknameError" class="nickname-feedback error" role="alert">
+      {{ nicknameError }}
+    </p>
+    <p v-else-if="nicknameSaved" class="nickname-feedback" role="status">
+      닉네임이 적용됐습니다.
+    </p>
     <div class="settings-actions">
       <button
         id="restart"
@@ -814,14 +900,7 @@ onMounted(() => {
         :disabled="!!roomState && (!done || !isHost)"
         @click="restart"
       >
-        <GameIcon name="restart" /></button
-      ><button
-        id="close-settings"
-        class="icon-button"
-        aria-label="설정 닫기"
-        @click="settings?.close()"
-      >
-        <GameIcon name="close" />
+        <GameIcon name="restart" />
       </button>
     </div>
   </dialog>
@@ -911,11 +990,13 @@ onMounted(() => {
   <ChatPanel
     v-if="roomState"
     :messages="online.messages.value"
+    :live-messages="online.liveMessages.value"
     :connected="status === 'connected'"
     :problem="online.chatProblem.value"
     :self-id="online.sessionId.value"
     @send="online.sendChat"
   />
+  <TurnToast :notice="turnNotice" :blocked="!!problem" />
   <RulesCatalog ref="rulesCatalog" />
   <ResultFireworks v-if="done" />
 </template>
@@ -933,5 +1014,16 @@ onMounted(() => {
   object-fit: contain;
   z-index: 20;
   pointer-events: none;
+}
+.player-reaction-leave-active {
+  transition: opacity 0.6s ease-out;
+}
+.player-reaction-leave-to {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-reaction-leave-active {
+    transition: none;
+  }
 }
 </style>

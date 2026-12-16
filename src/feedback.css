@@ -328,3 +328,75 @@
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
+
+/* Consistent recorded scores, rather than a special tint on only the last row. */
+.category.filled,
+.category.filled.last {
+  background: #ece0c7;
+}
+[data-theme="dark"] .category.filled,
+[data-theme="dark"] .category.filled.last {
+  background: #82715a;
+  color: #fff6e8;
+}
+.player.forfeited {
+  text-decoration: none;
+}
+.player.forfeited::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 50%;
+  height: 1.5px;
+  background: currentColor;
+  pointer-events: none;
+  z-index: 2;
+}
+nav .icon-button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 0;
+}
+nav .icon-button > svg {
+  display: block;
+  margin: 0;
+  flex-shrink: 0;
+}
+#settings-modal .settings-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+#settings-modal .settings-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+#settings-modal #close-settings {
+  margin-left: auto;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+}
+#settings-modal .nickname-field input {
+  min-width: 0;
+  flex: 1;
+  width: 0;
+}
+#settings-modal #save-nickname {
+  flex-shrink: 0;
+}
+#settings-modal .nickname-field > svg {
+  flex-shrink: 0;
+}
+.nickname-feedback {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink);
+}
+.nickname-feedback.error {
+  color: light-dark(#ad483a, #ff9a8a);
+}

@@ -1,15 +1,71 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
-import { EMOJIS, emojiAsset } from "../../shared/chat";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import GameIcon from "./GameIcon.vue";
+import {
+  EMOJIS,
+  emojiAsset,
+  chatEntries,
+  chatSummary,
+} from "../../shared/chat";
 import type { ChatContent, ChatMessage } from "../../shared/chat";
 const props = defineProps<{
   messages: ChatMessage[];
   connected: boolean;
   problem: string;
   selfId: string;
+  liveMessages: ChatMessage[];
 }>();
-const emit = defineEmits<{ send: [content: ChatContent] }>();
+const emit = defineEmits<{ send: [content: ChatContent, replyTo?: string] }>();
 const open = ref(false);
+const entries = computed(() => chatEntries(props.messages));
+const replyTarget = ref<ChatMessage | null>(null);
+const previews = ref<{ message: ChatMessage; expiresAt: number }[]>([]);
+const clock = ref(Date.now());
+let clockTimer: ReturnType<typeof setInterval>;
+onMounted(() => {
+  clockTimer = setInterval(() => {
+    clock.value = Date.now();
+    previews.value = previews.value.filter(
+      (item) => item.expiresAt > clock.value,
+    );
+  }, 200);
+});
+onUnmounted(() => clearInterval(clockTimer));
+watch(
+  () => props.liveMessages,
+  (messages, previous) => {
+    const known = new Set(previous?.map((message) => message.id));
+    const incoming = messages.filter(
+      (message) => !known.has(message.id) && message.playerId !== props.selfId,
+    );
+    if (!open.value)
+      previews.value = [
+        ...previews.value,
+        ...incoming.map((message) => ({
+          message,
+          expiresAt: Date.now() + 6500,
+        })),
+      ].slice(-5);
+  },
+);
+function beginReply(message: ChatMessage) {
+  replyTarget.value = message;
+  void nextTick(() => input.value?.focus());
+}
+function sendContent(content: ChatContent) {
+  emit("send", content, replyTarget.value?.id);
+  replyTarget.value = null;
+}
+function jumpToReply(id: string) {
+  const target = list.value?.querySelector<HTMLElement>(
+    `[data-message-id="${CSS.escape(id)}"]`,
+  );
+  target?.scrollIntoView({ block: "center", behavior: "smooth" });
+  target?.animate(
+    [{ backgroundColor: "#edac4544" }, { backgroundColor: "transparent" }],
+    { duration: 1200 },
+  );
+}
 const picker = ref(false);
 const draft = ref("");
 const composing = ref(false);
@@ -35,7 +91,7 @@ function checkScroll() {
 function submit() {
   if (!canSend.value || composing.value) return;
   submitted.value = draft.value.trim();
-  emit("send", { kind: "text", text: submitted.value });
+  sendContent({ kind: "text", text: submitted.value });
   draft.value = "";
   atBottom.value = true;
   scrollEnd();
@@ -63,6 +119,7 @@ watch(
 watch(open, (value) => {
   if (value) {
     unread.value = 0;
+    previews.value = [];
     atBottom.value = true;
     scrollEnd();
     void nextTick(() => input.value?.focus());
@@ -89,6 +146,37 @@ watch(open, (value) => {
         unread > 99 ? "99+" : unread
       }}</span>
     </button>
+    <TransitionGroup
+      v-if="!open"
+      name="chat-peek"
+      tag="ol"
+      class="chat-previews"
+      aria-label="새 채팅 미리보기"
+      aria-live="polite"
+    >
+      <li
+        v-for="item in previews"
+        :key="item.message.id"
+        class="chat-preview"
+        :class="{
+          fading: item.expiresAt - clock < 1200,
+          'emoji-preview': item.message.content.kind === 'emoji',
+        }"
+        @click="open = true"
+      >
+        <strong>{{ item.message.nickname }}</strong>
+        <span v-if="item.message.content.kind === 'text'">{{
+          item.message.content.text
+        }}</span>
+        <img
+          v-else
+          :src="emojiAsset(item.message.content.emojiId)"
+          :alt="chatSummary(item.message.content)"
+          width="56"
+          height="56"
+        />
+      </li>
+    </TransitionGroup>
     <section
       v-if="open"
       id="room-chat-panel"
@@ -119,13 +207,16 @@ watch(open, (value) => {
           첫 인사를 건네보세요.<br />마스코트 이모티콘도 보낼 수 있어요.
         </li>
         <li
-          v-for="message in messages"
+          v-for="{ message, showMeta } in entries"
           :key="message.id"
           class="chat-message"
-          :class="{ mine: message.playerId === selfId }"
+          :class="{
+            mine: message.playerId === selfId,
+            continuation: !showMeta,
+          }"
           :data-message-id="message.id"
         >
-          <div class="chat-author">
+          <div v-if="showMeta" class="chat-author">
             {{ message.nickname
             }}<time>{{
               new Date(message.sentAt).toLocaleTimeString("ko-KR", {
@@ -134,25 +225,45 @@ watch(open, (value) => {
               })
             }}</time>
           </div>
-          <p v-if="message.content.kind === 'text'" class="chat-text">
-            {{ message.content.text }}
-          </p>
-          <img
-            v-else
-            class="chat-emoji"
-            :src="emojiAsset(message.content.emojiId)"
-            :alt="
-              EMOJIS.find(
-                (e) =>
-                  e.id ===
-                  (message.content.kind === 'emoji'
-                    ? message.content.emojiId
-                    : ''),
-              )?.label
-            "
-            width="112"
-            height="112"
-          />
+          <button
+            v-if="message.reply"
+            class="chat-quote"
+            :aria-label="`${message.reply.nickname}님의 원문 보기`"
+            @click="jumpToReply(message.reply.id)"
+          >
+            <GameIcon name="reply" /><span
+              ><strong>{{ message.reply.nickname }}</strong
+              >{{ chatSummary(message.reply.content) }}</span
+            >
+          </button>
+          <div class="chat-message-body">
+            <p v-if="message.content.kind === 'text'" class="chat-text">
+              {{ message.content.text }}
+            </p>
+            <img
+              v-else
+              class="chat-emoji"
+              :src="emojiAsset(message.content.emojiId)"
+              :alt="
+                EMOJIS.find(
+                  (e) =>
+                    e.id ===
+                    (message.content.kind === 'emoji'
+                      ? message.content.emojiId
+                      : ''),
+                )?.label
+              "
+              width="112"
+              height="112"
+            />
+            <button
+              class="chat-reply-action"
+              :aria-label="`${message.nickname}님의 메시지에 답장`"
+              @click="beginReply(message)"
+            >
+              <GameIcon name="reply" />
+            </button>
+          </div>
         </li>
       </ol>
       <button
@@ -174,7 +285,7 @@ watch(open, (value) => {
           :aria-label="`${emoji.label} 이모티콘 보내기`"
           :disabled="!connected"
           @click="
-            emit('send', { kind: 'emoji', emojiId: emoji.id });
+            sendContent({ kind: 'emoji', emojiId: emoji.id });
             picker = false;
             atBottom = true;
             scrollEnd();
@@ -186,6 +297,14 @@ watch(open, (value) => {
             width="64"
             height="64"
           /><span>{{ emoji.label }}</span>
+        </button>
+      </div>
+      <div v-if="replyTarget" class="chat-reply-draft">
+        <GameIcon name="reply" /><span
+          ><strong>{{ replyTarget.nickname }}님에게 답장</strong
+          >{{ chatSummary(replyTarget.content) }}</span
+        ><button aria-label="답장 취소" @click="replyTarget = null">
+          <GameIcon name="close" />
         </button>
       </div>
       <form class="chat-compose" @submit.prevent="submit">
@@ -212,8 +331,13 @@ watch(open, (value) => {
             if ($event.isComposing || composing) $event.preventDefault();
           "
         />
-        <button type="submit" :disabled="!canSend" class="chat-send">
-          전송
+        <button
+          type="submit"
+          :disabled="!canSend"
+          class="chat-send"
+          aria-label="메시지 전송"
+        >
+          <GameIcon name="send" />
         </button>
       </form>
     </section>
@@ -325,7 +449,7 @@ watch(open, (value) => {
 }
 .chat-text {
   margin: 0;
-  max-width: 90%;
+  max-width: 100%;
   padding: 9px 12px;
   background: var(--panel);
   border-radius: 3px 12px 12px;
@@ -365,13 +489,26 @@ watch(open, (value) => {
   padding: 0;
 }
 .chat-send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
   background: var(--button);
   color: var(--bg);
-  border-radius: 10px;
-  padding: 12px;
+  border-radius: 50%;
+  padding: 0;
 }
 .chat-send:disabled {
   opacity: 0.4;
+}
+.chat-send svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  transform: rotate(90deg);
+  transform-origin: center;
 }
 .emoji-picker {
   display: grid;
@@ -384,7 +521,7 @@ watch(open, (value) => {
   display: flex;
   flex-direction: column;
   align-items: center;
-  background: transparent;
+  background: light-dark(#e9e9e7, #454441);
   padding: 4px;
   border-radius: 8px;
   font-size: 11px;
@@ -415,6 +552,188 @@ watch(open, (value) => {
   }
   .chat-panel {
     height: min(500px, calc(100dvh - 88px));
+  }
+}
+
+.chat-compose input {
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  outline: none;
+  box-shadow: none;
+}
+.chat-compose input:focus {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--accent);
+}
+:global([data-theme="dark"] .room-chat .mine .chat-text) {
+  color: #171717;
+}
+.chat-message.continuation {
+  margin-top: -12px;
+}
+.chat-message-body {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+}
+.mine .chat-message-body {
+  flex-direction: row-reverse;
+}
+.chat-reply-action {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  border-radius: 50%;
+  background: transparent;
+  opacity: 0;
+}
+.chat-reply-action svg {
+  width: 18px;
+  height: 18px;
+}
+.chat-message:hover .chat-reply-action,
+.chat-reply-action:focus-visible {
+  opacity: 0.7;
+}
+@media (hover: none) {
+  .chat-reply-action {
+    opacity: 0.6;
+  }
+}
+.chat-quote,
+.chat-reply-draft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 8px;
+  border-left: 2px solid var(--accent);
+}
+.chat-quote span,
+.chat-reply-draft span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-quote strong,
+.chat-reply-draft strong {
+  display: block;
+  margin-bottom: 3px;
+}
+.chat-quote svg,
+.chat-reply-draft svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+.chat-reply-draft {
+  margin: 8px 12px 0;
+}
+.chat-reply-draft button {
+  margin-left: auto;
+  padding: 6px;
+  background: transparent;
+}
+.chat-previews {
+  position: absolute;
+  bottom: 58px;
+  right: 0;
+  width: min(280px, calc(100vw - 24px));
+  list-style: none;
+  padding: 0 0 8px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 14px;
+  pointer-events: none;
+  max-height: calc(100dvh - 90px);
+  overflow: hidden;
+}
+.chat-preview {
+  --preview-fill: rgb(248 223 169 / 88%);
+  position: relative;
+  align-self: flex-end;
+  flex-shrink: 0;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--preview-fill);
+  color: #50493f;
+  border: 0;
+  box-shadow: 0 3px 16px #0001;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: opacity 1.2s ease;
+}
+.chat-preview:not(.emoji-preview):last-child {
+  border-bottom-right-radius: 0;
+}
+.chat-preview:not(.emoji-preview):last-child::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: -8px;
+  border-left: 10px solid transparent;
+  border-top: 8px solid var(--preview-fill);
+  pointer-events: none;
+}
+.chat-preview strong {
+  display: block;
+  font-size: 11px;
+  opacity: 0.65;
+  margin-bottom: 4px;
+}
+.chat-preview span {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.chat-preview strong {
+  overflow-wrap: anywhere;
+}
+.chat-preview.emoji-preview {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+}
+.chat-preview img {
+  display: block;
+  object-fit: contain;
+}
+.chat-preview.fading {
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-peek-enter-active,
+.chat-peek-leave-active,
+.chat-peek-move {
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+.chat-peek-enter-from,
+.chat-peek-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-preview,
+  .chat-peek-enter-active,
+  .chat-peek-leave-active,
+  .chat-peek-move {
+    transition: none;
   }
 }
 </style>
