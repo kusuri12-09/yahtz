@@ -1,5 +1,6 @@
 import { snapshotSchema } from "../../shared/protocol";
 import type { OnlineRoom } from "./roomTransport";
+import { checkRoomResponse } from "./problems";
 
 export class WorkersRoom implements OnlineRoom {
   sessionId = "";
@@ -15,7 +16,7 @@ export class WorkersRoom implements OnlineRoom {
   private readonly messages = new Set<(message: unknown) => void>();
   private readonly drops = new Set<() => void>();
   private readonly reconnects = new Set<() => void>();
-  private readonly leaves = new Set<() => void>();
+  private readonly leaves = new Set<(code: number) => void>();
   private readonly errors = new Set<(code: number, message?: string) => void>();
   private constructor(
     public roomId: string,
@@ -123,18 +124,23 @@ export class WorkersRoom implements OnlineRoom {
           socket.close();
         }
       };
-      socket.onerror = () => fail("방에 연결할 수 없습니다.");
+      socket.onerror = () =>
+        fail(
+          "네트워크 오류: 게임 서버에 연결하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.",
+        );
       socket.onclose = (event) => {
         clearTimeout(timeout);
         clearInterval(this.heartbeat);
         if (!welcomed) {
-          fail("방에 입장할 수 없습니다.");
+          fail(
+            "방 연결이 종료되어 입장하지 못했습니다. 방이 종료되었거나 서버에 연결할 수 없는 상태입니다. 초대 코드와 인터넷 연결을 확인해 주세요.",
+          );
           return;
         }
         if (this.stopped) return;
         if (event.code === 4005) {
           this.stopped = true;
-          this.leaves.forEach((callback) => callback());
+          this.leaves.forEach((callback) => callback(4005));
           return;
         }
         this.drops.forEach((callback) => callback());
@@ -147,7 +153,7 @@ export class WorkersRoom implements OnlineRoom {
     if (this.stopped) return;
     if (Date.now() - this.retryStart >= 60000) {
       this.stopped = true;
-      this.leaves.forEach((callback) => callback());
+      this.leaves.forEach((callback) => callback(1006));
       return;
     }
     this.timer = setTimeout(
@@ -169,7 +175,7 @@ export class WorkersRoom implements OnlineRoom {
   onReconnect(callback: () => void): void {
     this.reconnects.add(callback);
   }
-  onLeave(callback: () => void): void {
+  onLeave(callback: (code: number) => void): void {
     this.leaves.add(callback);
   }
   onError(callback: (code: number, message?: string) => void): void {
@@ -186,7 +192,7 @@ export class WorkersRoom implements OnlineRoom {
     if (consented && this.socket?.readyState === WebSocket.OPEN)
       this.socket.send(JSON.stringify({ type: "leave" }));
     this.socket?.close(1000);
-    this.leaves.forEach((callback) => callback());
+    this.leaves.forEach((callback) => callback(1000));
   }
   removeAllListeners(): void {
     this.states.clear();
@@ -207,7 +213,7 @@ export class WorkersClient {
     const response = await fetch(new URL("/api/rooms", this.endpoint), {
       method: "POST",
     });
-    if (!response.ok) throw new Error("방을 만들 수 없습니다.");
+    await checkRoomResponse(response);
     const result: unknown = await response.json();
     if (
       typeof result !== "object" ||

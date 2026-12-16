@@ -2,6 +2,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { Client } from "@colyseus/sdk";
 import type { OnlineRoom } from "../network/roomTransport";
 import { WorkersClient } from "../network/workersRoom";
+import { checkRoomResponse, connectionProblem } from "../network/problems";
 import { snapshotSchema } from "../../shared/protocol";
 import type { CommandInput, RoomSnapshot } from "../../shared/protocol";
 import {
@@ -123,14 +124,24 @@ export function useOnlineGame() {
         typeof message === "string" ? message : "요청에 실패했습니다.";
     });
     joined.onDrop(() => {
+      if (room !== joined) return;
       status.value = "reconnecting";
+      problem.value =
+        "연결 끊김: 서버와의 연결이 끊어져 자동으로 재접속하고 있습니다. 인터넷 연결을 확인해 주세요.";
     });
     joined.onReconnect(() => {
+      if (room !== joined) return;
       status.value = "connected";
+      problem.value = "";
       saveToken();
     });
-    joined.onLeave(() => {
+    joined.onLeave((code) => {
       if (room !== joined) return;
+      if (code === 4005)
+        problem.value =
+          "방에서 내보내졌습니다. 방장이 퇴장 처리했습니다. 같은 초대 코드로 다시 입장할 수 있습니다.";
+      else if (code !== 1000)
+        problem.value = `연결 종료 (${code}): 방과의 연결이 종료되었으며 재접속하지 못했습니다. 인터넷 연결과 방 상태를 확인한 뒤 코드로 다시 입장해 주세요.`;
       status.value = "offline";
       room = null;
       snapshot.value = null;
@@ -140,8 +151,11 @@ export function useOnlineGame() {
       url.searchParams.delete("room");
       history.replaceState(null, "", url);
     });
-    joined.onError((_code, message) => {
-      problem.value = message ?? "연결에 문제가 있습니다.";
+    joined.onError((code, message) => {
+      if (room !== joined) return;
+      problem.value =
+        message ||
+        `연결 오류 (${code}): 서버와 통신하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.`;
     });
     if (joined.state?.snapshot) receive(joined.state);
   }
@@ -161,8 +175,7 @@ export function useOnlineGame() {
       return true;
     } catch (error: unknown) {
       status.value = "offline";
-      problem.value =
-        error instanceof Error ? error.message : "방에 연결할 수 없습니다.";
+      problem.value = connectionProblem(error);
       return false;
     }
   }
@@ -170,7 +183,7 @@ export function useOnlineGame() {
     const response = await fetch(
       new URL(`/api/room-codes/${encodeURIComponent(code)}`, endpoint),
     );
-    if (!response.ok) throw new Error("방을 찾을 수 없습니다.");
+    await checkRoomResponse(response);
     const resolved = (await response.json()) as { roomId: string };
     return client.joinById<{ snapshot: string }>(resolved.roomId, {
       nickname,
@@ -227,10 +240,10 @@ export function useOnlineGame() {
           ? await workersClient.reconnect(stored.token)
           : await client.reconnect<{ snapshot: string }>(stored.token),
       );
-    } catch {
+    } catch (error: unknown) {
       storeSession(null);
       status.value = "offline";
-      problem.value = "이전 방에 재접속할 수 없습니다.";
+      problem.value = `이전 방 재접속 실패: ${connectionProblem(error)}`;
     }
   }
   onMounted(() => {
