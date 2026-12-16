@@ -107,6 +107,11 @@ function clearCelebration(): void {
   clearTimeout(celebrationTimer);
   celebration.value = 0;
 }
+function celebrateYacht(): void {
+  clearCelebration();
+  celebration.value = Date.now();
+  celebrationTimer = setTimeout(clearCelebration, 2000);
+}
 onUnmounted(clearCelebration);
 const copied = ref(false);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -321,9 +326,21 @@ watch(busy, (value, previous) => {
     !done.value &&
     score(state.value.dice, 11) > 0
   ) {
-    celebration.value = Date.now();
-    celebrationTimer = setTimeout(clearCelebration, 2000);
+    celebrateYacht();
   }
+});
+watch(roomState, (current, previous) => {
+  if (
+    current?.phase === "playing" &&
+    previous?.special.rule === "borrow" &&
+    current.turnId === previous.turnId &&
+    previous.special.turn.step === "borrowPick" &&
+    current.special.turn.step === "normal" &&
+    current.special.turn.borrowed &&
+    score(previous.dice, 11) === 0 &&
+    score(current.dice, 11) > 0
+  )
+    celebrateYacht();
 });
 watch(() => roomState.value?.turnId, clearCelebration);
 watch(

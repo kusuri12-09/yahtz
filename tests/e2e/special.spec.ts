@@ -421,6 +421,34 @@ test("별도 이벤트 주사위에서 원하는 것만 가져오고 첫 페이�
   }
 });
 
+test("빌려온 두 주사위로 요트를 완성하면 모든 참여자에게 효과를 보여준다", async ({
+  browser,
+}) => {
+  const f = await fixture(browser, "borrow");
+  try {
+    f.match.state.dice = [1, 3, 6, 6, 6];
+    f.match.state.rolls = 1;
+    await f.host
+      .locator(".special-panel")
+      .getByRole("button", { name: "선택", exact: true })
+      .click();
+    await f.host.locator("#special-target").selectOption("1");
+    await f.host.locator("#special-call").click();
+    await f.guest.locator("#special-roll").click();
+    for (let i = 0; i < 2; i++) {
+      await f.host.locator(".borrow-source").nth(i).click();
+      await f.host.locator(".borrow-destination").nth(i).click();
+    }
+    await expect(f.host.locator(".yacht-celebration")).toHaveCount(0);
+    await f.host.locator("#borrow-take").click();
+    await expect(f.host.locator(".yacht-celebration")).toBeVisible();
+    await expect(f.guest.locator(".yacht-celebration")).toBeVisible();
+    expect(f.match.state.dice).toEqual([6, 6, 6, 6, 6]);
+  } finally {
+    await f.close();
+  }
+});
+
 test("빌려온 5개를 모두 가져오면 정규 굴리기를 소비하지 않고 기록한다", async ({
   browser,
 }) => {
