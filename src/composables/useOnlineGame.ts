@@ -1,3 +1,5 @@
+import { chatMessageSchema, chatSendSchema } from "../../shared/chat";
+import type { ChatMessage, ChatContent } from "../../shared/chat";
 import { computed, onMounted, onUnmounted, ref, shallowRef } from "vue";
 import { Client } from "@colyseus/sdk";
 import type { OnlineRoom } from "../network/roomTransport";
@@ -21,6 +23,24 @@ function storeSession(value: { token: string; code: string } | null): void {
   }
 }
 export function useOnlineGame() {
+  const messages = ref<ChatMessage[]>([]);
+  const chatProblem = ref("");
+  const reactions = ref<Record<string, ChatMessage>>({});
+  function receiveChat(raw: unknown, live = false): void {
+    const parsed = chatMessageSchema.safeParse(raw);
+    if (!parsed.success || messages.value.some((m) => m.id === parsed.data.id))
+      return;
+    const message = parsed.data;
+    messages.value = [...messages.value, message]
+      .sort((a, b) => a.seq - b.seq)
+      .slice(-100);
+    if (
+      live &&
+      message.content.kind === "emoji" &&
+      Date.now() - offset.value - message.sentAt < 4000
+    )
+      reactions.value = { ...reactions.value, [message.playerId]: message };
+  }
   const snapshot = shallowRef<RoomSnapshot | null>(null);
   const sessionId = ref("");
   const status = ref<"offline" | "connecting" | "connected" | "reconnecting">(
@@ -100,6 +120,9 @@ export function useOnlineGame() {
       void joined.leave();
       return;
     }
+    messages.value = [];
+    reactions.value = {};
+    chatProblem.value = "";
     room = joined;
     sessionId.value = joined.sessionId;
     status.value = "connected";
@@ -119,6 +142,19 @@ export function useOnlineGame() {
       }
     };
     joined.onStateChange(receive);
+    joined.onMessage("chat:message", (raw) => {
+      if (room === joined) receiveChat(raw, true);
+    });
+    joined.onMessage("chat:history", (raw) => {
+      if (room !== joined || !Array.isArray(raw)) return;
+      for (const message of raw.slice(-100)) receiveChat(message);
+    });
+    joined.onMessage("chat:problem", (raw) => {
+      if (room === joined)
+        chatProblem.value =
+          typeof raw === "string" ? raw : "채팅 전송에 실패했습니다.";
+    });
+    joined.send("chat:sync", {});
     joined.onMessage("problem", (message: unknown) => {
       problem.value =
         typeof message === "string" ? message : "요청에 실패했습니다.";
@@ -133,6 +169,7 @@ export function useOnlineGame() {
       if (room !== joined) return;
       status.value = "connected";
       problem.value = "";
+      joined.send("chat:sync", {});
       saveToken();
     });
     joined.onLeave((code) => {
@@ -144,6 +181,8 @@ export function useOnlineGame() {
         problem.value = `연결 종료 (${code}): 방과의 연결이 종료되었으며 재접속하지 못했습니다. 인터넷 연결과 방 상태를 확인한 뒤 코드로 다시 입장해 주세요.`;
       status.value = "offline";
       room = null;
+      messages.value = [];
+      reactions.value = {};
       snapshot.value = null;
       sessionId.value = "";
       storeSession(null);
@@ -201,7 +240,24 @@ export function useOnlineGame() {
       rollId: snapshot.value?.rollId ?? 0,
     };
   }
+  function sendChat(content: ChatContent): boolean {
+    if (!room || status.value !== "connected") return false;
+    const parsed = chatSendSchema.safeParse({
+      requestId: crypto.randomUUID(),
+      content,
+    });
+    if (!parsed.success) {
+      chatProblem.value = "채팅은 1~200자로 입력해 주세요.";
+      return false;
+    }
+    chatProblem.value = "";
+    room.send("chat:send", parsed.data);
+    return true;
+  }
   async function leave(): Promise<void> {
+    messages.value = [];
+    reactions.value = {};
+    chatProblem.value = "";
     const previous = room;
     room = null;
     snapshot.value = null;
@@ -261,6 +317,10 @@ export function useOnlineGame() {
     }
   });
   return {
+    messages,
+    chatProblem,
+    reactions,
+    sendChat,
     snapshot,
     sessionId,
     status,

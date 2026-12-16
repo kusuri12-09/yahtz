@@ -112,7 +112,8 @@ test("여덟 브라우저가 연결하고 호스트 시작 후 상대의 굴리�
     await expect(other.page.locator("#roll")).toBeEnabled();
     await expect(host.page.locator("#roll")).toBeDisabled();
     await other.page.reload();
-    await expect(other.page.locator("#room-code")).toHaveText(code);
+    // The room code is only displayed in the lobby; verify the restored game instead.
+    await expect(other.page.locator("main")).toHaveClass(/online/);
     await expect(other.page.locator("#roll")).toBeEnabled();
     await expect(other.page.locator(".players .player")).toHaveCount(
       MAX_PLAYERS,

@@ -15,6 +15,8 @@ import { useGame } from "./composables/useGame";
 import { useOnlineGame } from "./composables/useOnlineGame";
 import { useProfile } from "./composables/useProfile";
 import DiceBoard from "./components/DiceBoard.vue";
+import ChatPanel from "./components/ChatPanel.vue";
+import { emojiAsset } from "../shared/chat";
 import ScoreSheet from "./components/ScoreSheet.vue";
 import GameIcon from "./components/GameIcon.vue";
 import YachtCelebration from "./components/YachtCelebration.vue";
@@ -508,6 +510,27 @@ onMounted(() => {
         "
         @click="selectPlayer(player.id)"
       >
+        <img
+          v-if="
+            online.reactions.value[player.id]?.content.kind === 'emoji' &&
+            online.serverNow.value - online.reactions.value[player.id]!.sentAt <
+              3000
+          "
+          class="player-reaction"
+          :src="
+            emojiAsset(
+              (
+                online.reactions.value[player.id]!.content as {
+                  kind: 'emoji';
+                  emojiId: import('../shared/chat').EmojiId;
+                }
+              ).emojiId,
+            )
+          "
+          alt="이모티콘 반응"
+          width="64"
+          height="64"
+        />
         <span class="seat">{{ player.seat + 1 }}</span><span
           class="player-name"
           >{{ player.nickname }}</span
@@ -885,6 +908,30 @@ onMounted(() => {
       </template>
     </form>
   </dialog>
+  <ChatPanel
+    v-if="roomState"
+    :messages="online.messages.value"
+    :connected="status === 'connected'"
+    :problem="online.chatProblem.value"
+    :self-id="online.sessionId.value"
+    @send="online.sendChat"
+  />
   <RulesCatalog ref="rulesCatalog" />
   <ResultFireworks v-if="done" />
 </template>
+
+<style>
+.player {
+  position: relative;
+}
+.player-reaction {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  z-index: 20;
+  pointer-events: none;
+}
+</style>

@@ -112,3 +112,23 @@ npm run test:worker   # Workers 로컬 환경에서 8인·초대·재접속 검�
 - `tsconfig.worker.json`: Workers 런타임을 별도로 타입 검사
 
 닉네임 기본값은 계속 브라우저에만 저장합니다. 방에 공유되는 닉네임과 게임 상태는 활성 방의 임시 상태로 Durable Objects에 저장되며, 계정이나 영구 전적 DB는 만들지 않습니다. 방 상태와 중복 요청 기록을 저장해 하이버네이션 후 복원하고, 재접속 유예는 60초입니다. 참가자와 연결이 모두 없어진 방은 약 10분 후 삭제합니다. 토큰은 WebSocket 첫 메시지로 전달하며 URL에 넣지 않습니다.
+
+## 방 채팅과 마스코트 이모티콘
+
+온라인 방에 입장하면 우측 하단의 **방 채팅**에서 텍스트와 이모티콘 8종을 보낼 수 있습니다. 로비·게임 중·결과 화면에서 같은 방 참가자끼리 사용하며, 이모티콘은 채팅 기록과 플레이어 옆 3초 반응으로 표시됩니다. 모바일에서도 접이식 패널로 열 수 있습니다.
+
+- 텍스트는 공백 제거 후 1~200자, 이모티콘은 제공된 8종 ID만 허용합니다.
+- 텍스트·이모티콘을 합쳐 참가자당 5초에 5회로 제한합니다. 작성자와 시각은 서버가 정합니다.
+- 최근 100개를 보관하고 재접속 시 복원합니다. 기록 복원은 지난 반응을 다시 재생하지 않습니다.
+- Colyseus는 방 메모리, Workers는 Durable Object 저장소에 기록을 보관합니다. 방이 사라지면 기록도 사라집니다.
+- `shared/chat.ts`: 검증, 허용 이모티콘 목록, 제한·중복 처리·기록
+- `src/components/ChatPanel.vue`: 채팅 패널과 선택창
+- `public/emojis/`: 확정된 마스코트 투명 PNG 8종
+
+채팅 브라우저 검증:
+
+```sh
+npx playwright test tests/e2e/chat.spec.ts
+npm run build:worker
+npx playwright test tests/e2e/chat.spec.ts --config playwright.worker.config.ts
+```
