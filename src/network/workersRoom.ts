@@ -13,7 +13,10 @@ export class WorkersRoom implements OnlineRoom {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private readonly states = new Set<(state: { snapshot: string }) => void>();
-  private readonly messages = new Set<(message: unknown) => void>();
+  private readonly messages = new Map<
+    string,
+    Set<(message: unknown) => void>
+  >();
   private readonly drops = new Set<() => void>();
   private readonly reconnects = new Set<() => void>();
   private readonly leaves = new Set<(code: number) => void>();
@@ -103,6 +106,15 @@ export class WorkersRoom implements OnlineRoom {
               if (socket.readyState === WebSocket.OPEN) socket.send("ping");
             }, 25000);
             resolve();
+          } else if (
+            (raw.type === "chat:message" ||
+              raw.type === "chat:history" ||
+              raw.type === "chat:problem") &&
+            "payload" in raw
+          ) {
+            this.messages
+              .get(raw.type)
+              ?.forEach((callback) => callback(raw.payload));
           } else if (raw.type === "state" && "snapshot" in raw) {
             this.state = {
               snapshot: JSON.stringify(snapshotSchema.parse(raw.snapshot)),
@@ -114,7 +126,10 @@ export class WorkersRoom implements OnlineRoom {
             typeof raw.message === "string"
           ) {
             if (raw.type === "rejected") fail(raw.message);
-            else this.messages.forEach((callback) => callback(raw.message));
+            else
+              this.messages
+                .get("problem")
+                ?.forEach((callback) => callback(raw.message));
           }
         } catch {
           this.errors.forEach((callback) =>
@@ -166,8 +181,13 @@ export class WorkersRoom implements OnlineRoom {
   onStateChange(callback: (state: { snapshot: string }) => void): void {
     this.states.add(callback);
   }
-  onMessage(_type: "problem", callback: (message: unknown) => void): void {
-    this.messages.add(callback);
+  onMessage(
+    type: "problem" | "chat:message" | "chat:history" | "chat:problem",
+    callback: (message: unknown) => void,
+  ): void {
+    const listeners = this.messages.get(type) ?? new Set();
+    listeners.add(callback);
+    this.messages.set(type, listeners);
   }
   onDrop(callback: () => void): void {
     this.drops.add(callback);
@@ -181,9 +201,11 @@ export class WorkersRoom implements OnlineRoom {
   onError(callback: (code: number, message?: string) => void): void {
     this.errors.add(callback);
   }
-  send(_type: "command", payload: unknown): void {
+  send(type: "command" | "chat:send" | "chat:sync", payload: unknown): void {
     if (this.socket?.readyState === WebSocket.OPEN)
-      this.socket.send(JSON.stringify(payload));
+      this.socket.send(
+        JSON.stringify(type === "command" ? payload : { type, payload }),
+      );
   }
   async leave(consented = true): Promise<void> {
     this.stopped = true;

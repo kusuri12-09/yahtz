@@ -1,3 +1,5 @@
+import { RoomChat } from "../shared/chat";
+import type { ChatMessage } from "../shared/chat";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { Match } from "../server/match";
@@ -15,6 +17,7 @@ interface Session {
   expiresAt: number;
 }
 interface SavedRoom {
+  chat?: ChatMessage[];
   match: PersistedMatch;
   sessions: Session[];
   updatedAt: number;
@@ -122,6 +125,7 @@ export default {
 export class GameRoom extends DurableObject<Env> {
   private match: Match | null = null;
   private sessions: Session[] = [];
+  private chat = new RoomChat();
   private updatedAt = Date.now();
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -133,6 +137,7 @@ export class GameRoom extends DurableObject<Env> {
       if (saved) {
         this.match = Match.restore(saved.match, randomDie);
         this.sessions = saved.sessions;
+        this.chat = new RoomChat(saved.chat ?? []);
         this.updatedAt = saved.updatedAt;
       }
     });
@@ -153,6 +158,7 @@ export class GameRoom extends DurableObject<Env> {
     await this.ctx.storage.put("room", {
       match: this.match.persist(),
       sessions: this.sessions,
+      chat: this.chat.history,
       updatedAt: this.updatedAt,
     } satisfies SavedRoom);
     const times = this.sessions
@@ -275,6 +281,47 @@ export class GameRoom extends DurableObject<Env> {
       raw = JSON.parse(message) as unknown;
     } catch {
       this.send(socket, { type: "problem", message: "잘못된 요청입니다." });
+      return;
+    }
+    if (
+      a.id &&
+      typeof raw === "object" &&
+      raw !== null &&
+      "type" in raw &&
+      (raw.type === "chat:send" || raw.type === "chat:sync")
+    ) {
+      const player = this.match.state.players.find((p) => p.id === a.id);
+      if (!player || !player.connected) return;
+      if (raw.type === "chat:sync") {
+        this.send(socket, { type: "chat:history", payload: this.chat.history });
+        return;
+      }
+      try {
+        const result = this.chat.accept(
+          "payload" in raw ? raw.payload : null,
+          player,
+          now,
+        );
+        await this.save();
+        if (result.duplicate)
+          this.send(socket, { type: "chat:message", payload: result.message });
+        else
+          for (const target of this.ctx.getWebSockets()) {
+            if (this.attachment(target).id !== null)
+              this.send(target, {
+                type: "chat:message",
+                payload: result.message,
+              });
+          }
+      } catch (error) {
+        this.send(socket, {
+          type: "chat:problem",
+          payload:
+            error instanceof Error
+              ? error.message
+              : "채팅 전송에 실패했습니다.",
+        });
+      }
       return;
     }
     try {

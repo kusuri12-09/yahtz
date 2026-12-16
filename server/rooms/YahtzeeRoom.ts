@@ -1,3 +1,4 @@
+import { RoomChat } from "../../shared/chat";
 import { randomInt } from "node:crypto";
 import { Room } from "@colyseus/core";
 import type { Client } from "@colyseus/core";
@@ -18,6 +19,7 @@ export class YahtzeeRoom extends Room<{ state: RoomState }> {
   override maxClients = MAX_PLAYERS;
   override state = new RoomState();
   private match!: Match;
+  private chat = new RoomChat();
   private readonly rates = new Map<string, { start: number; count: number }>();
   private allocateCode(): string {
     let code: string;
@@ -35,6 +37,26 @@ export class YahtzeeRoom extends Room<{ state: RoomState }> {
     roomCodes.set(code, this.roomId);
     this.match = new Match(code, () => randomInt(1, 7) as DieValue);
     this.patchRate = 30;
+    this.onMessage("chat:sync", (client) => {
+      if (this.match.state.players.some((p) => p.id === client.sessionId))
+        client.send("chat:history", this.chat.history);
+    });
+    this.onMessage("chat:send", (client, raw: unknown) => {
+      try {
+        const player = this.match.state.players.find(
+          (p) => p.id === client.sessionId,
+        );
+        if (!player) throw new Error("방 참가자가 아닙니다.");
+        const result = this.chat.accept(raw, player, Date.now());
+        if (result.duplicate) client.send("chat:message", result.message);
+        else this.broadcast("chat:message", result.message);
+      } catch (error) {
+        client.send(
+          "chat:problem",
+          error instanceof Error ? error.message : "채팅 전송에 실패했습니다.",
+        );
+      }
+    });
     this.onMessage("command", (client, raw: unknown) => {
       const now = Date.now(),
         rate = this.rates.get(client.sessionId) ?? { start: now, count: 0 };
