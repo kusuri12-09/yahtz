@@ -36,7 +36,6 @@ const online = useOnlineGame();
 const { snapshot: roomState, status, problem, me, isHost, remaining } = online;
 const { nickname } = useProfile();
 const nicknameError = ref("");
-const nicknameSaved = ref(false);
 function saveNickname(): void {
   const parsed = nicknameSchema.min(1).safeParse(nickname.value);
   if (!parsed.success) {
@@ -49,22 +48,14 @@ function saveNickname(): void {
   }
   nickname.value = parsed.data;
   nicknameError.value = "";
-  nicknameSaved.value = !roomState.value;
   if (roomState.value) online.send({ type: "nickname", nickname: parsed.data });
 }
 watch(
   nickname,
   () => {
-    nicknameSaved.value = false;
     nicknameError.value = "";
   },
   { flush: "sync" },
-);
-watch(
-  () => me.value?.nickname,
-  (value) => {
-    if (value === nickname.value) nicknameSaved.value = true;
-  },
 );
 const turnNotice = ref<{ key: string; nickname: string } | null>(null);
 watch(
@@ -888,9 +879,6 @@ onMounted(() => {
     </div>
     <p v-if="nicknameError" class="nickname-feedback error" role="alert">
       {{ nicknameError }}
-    </p>
-    <p v-else-if="nicknameSaved" class="nickname-feedback" role="status">
-      닉네임이 적용됐습니다.
     </p>
     <div class="settings-actions">
       <button
