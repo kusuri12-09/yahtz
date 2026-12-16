@@ -57,7 +57,8 @@ test("실제 방에서 스페셜 룰을 켜고 담당자와 함께 한 턴을 �
         (await host.locator("#borrow-take").isVisible()) &&
         (await host.locator("#borrow-take").isEnabled())
       ) {
-        await host.locator(".borrow-pick select").first().selectOption("0");
+        await host.locator(".borrow-source").first().click();
+        await host.locator(".borrow-destination").first().click();
         await host.locator("#borrow-take").click();
       } else {
         for (const page of [host, guest]) {

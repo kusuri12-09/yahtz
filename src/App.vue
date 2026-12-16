@@ -164,12 +164,14 @@ const total = computed(() => ({
 const previewValues = computed(() =>
   roomState.value
     ? Array.from({ length: 12 }, (_, id) =>
-        specialScore(
-          state.value.dice,
-          id,
-          roomState.value!.special,
-          roomState.value!.activeId,
-        ),
+        roomState.value!.special.rule === "blessing"
+          ? score(state.value.dice, id)
+          : specialScore(
+              state.value.dice,
+              id,
+              roomState.value!.special,
+              roomState.value!.activeId,
+            ),
       )
     : undefined,
 );
@@ -287,10 +289,11 @@ async function copyInvite(): Promise<void> {
     }, 1800);
   } catch {
     code.value = roomState.value.code;
-    connection.value?.showModal();
+    if (!connection.value?.open) connection.value?.showModal();
   }
 }
 async function leave(): Promise<void> {
+  connection.value?.close();
   board.value?.reset();
   visualBusy.value = false;
   await online.leave();
@@ -438,7 +441,7 @@ onMounted(() => {
           }}</strong>
         </div>
       </div>
-      <div v-if="roomState" class="room-tools">
+      <div v-if="roomState && waiting" class="room-tools">
         <span id="room-code" :aria-label="`입장 코드 ${roomState.code}`">{{
           roomState.code
         }}</span><button
@@ -457,6 +460,15 @@ onMounted(() => {
           <GameIcon name="leave" />
         </button>
       </div>
+      <SpecialRulePanel
+        v-if="roomState"
+        :room="roomState"
+        :me="online.sessionId.value"
+        :now="online.serverNow.value"
+        :busy="busy"
+        :connected="status === 'connected'"
+        @command="online.send"
+      />
     </header>
     <section v-if="roomState" class="players" aria-label="참가자">
       <button
@@ -496,15 +508,7 @@ onMounted(() => {
         />
       </button>
     </section>
-    <SpecialRulePanel
-      v-if="roomState"
-      :room="roomState"
-      :me="online.sessionId.value"
-      :now="online.serverNow.value"
-      :busy="busy"
-      :connected="status === 'connected'"
-      @command="online.send"
-    />
+
     <div v-if="roomState && waiting" class="lobby-actions">
       <button
         v-if="isHost"
@@ -631,6 +635,7 @@ onMounted(() => {
         :busy="sheetDisabled"
         :rolling="busy"
         :preview-values="previewValues"
+        :yacht-only-highlight="roomState?.special.rule === 'extreme'"
         :blessing-effect="blessingEffect"
         :has-result="!!roomState?.special.turn.borrowedAll"
         :last-category="lastCategory"
@@ -639,7 +644,7 @@ onMounted(() => {
       />
     </div>
     <div v-if="problem" class="problem" role="alert" :title="problem">
-      <GameIcon name="warning" /><span class="sr-only">{{ problem }}</span
+      <GameIcon name="warning" /><span>{{ problem }}</span
       ><button class="icon-button" aria-label="알림 닫기" @click="problem = ''">
         <GameIcon name="close" />
       </button>
@@ -777,13 +782,13 @@ onMounted(() => {
   <dialog
     id="online-modal"
     ref="connection"
-    aria-label="온라인 게임 입장"
+    :aria-label="roomState ? '멀티플레이 방' : '온라인 게임 입장'"
     @click="closeBackdrop"
   >
-    <form @submit.prevent="enter(false)">
+    <form @submit.prevent="!roomState && enter(false)">
       <div class="modal-top">
         <GameIcon name="users" />
-        <h2>팀으로 입장</h2>
+        <h2>{{ roomState ? "멀티플레이" : "팀으로 입장" }}</h2>
         <button
           type="button"
           class="icon-button"
@@ -793,43 +798,68 @@ onMounted(() => {
           <GameIcon name="close" />
         </button>
       </div>
-      <label class="nickname-field"
-        ><GameIcon name="edit" /><input
-          id="entry-nickname"
-          v-model="nickname"
-          aria-label="입장 닉네임"
-          placeholder="닉네임 입력..."
-          maxlength="20"
-          autocomplete="nickname" /></label
-      ><input
-        id="entry-code"
-        v-model="code"
-        aria-label="6자리 입장 코드"
-        inputmode="numeric"
-        pattern="[0-9]{6}"
-        maxlength="6"
-        placeholder="000000"
-      />
-      <div class="settings-actions">
+      <div v-if="roomState" class="modal-room-tools">
+        <span
+          class="modal-room-code"
+          :aria-label="`입장 코드 ${roomState.code}`"
+          >{{ roomState.code }}</span
+        >
         <button
-          id="create-room"
           type="button"
           class="icon-button"
-          aria-label="방 만들기"
-          :disabled="status !== 'offline'"
-          @click="enter(true)"
+          aria-label="초대 링크 복사"
+          @click="copyInvite"
         >
-          <GameIcon name="plus" /></button
-        ><button
-          id="join-room"
-          type="submit"
+          <GameIcon :name="copied ? 'check' : 'link'" />
+        </button>
+        <button
+          type="button"
           class="icon-button"
-          aria-label="방 입장"
-          :disabled="status !== 'offline' || !/^\d{6}$/.test(code)"
+          aria-label="방 나가기"
+          @click="leave"
         >
-          <GameIcon name="join" />
+          <GameIcon name="leave" />
         </button>
       </div>
+      <template v-else>
+        <label class="nickname-field"
+          ><GameIcon name="edit" /><input
+            id="entry-nickname"
+            v-model="nickname"
+            aria-label="입장 닉네임"
+            placeholder="닉네임 입력..."
+            maxlength="20"
+            autocomplete="nickname" /></label
+        ><input
+          id="entry-code"
+          v-model="code"
+          aria-label="6자리 입장 코드"
+          inputmode="numeric"
+          pattern="[0-9]{6}"
+          maxlength="6"
+          placeholder="000000"
+        />
+        <div class="settings-actions">
+          <button
+            id="create-room"
+            type="button"
+            class="icon-button"
+            aria-label="방 만들기"
+            :disabled="status !== 'offline'"
+            @click="enter(true)"
+          >
+            <GameIcon name="plus" /></button
+          ><button
+            id="join-room"
+            type="submit"
+            class="icon-button"
+            aria-label="방 입장"
+            :disabled="status !== 'offline' || !/^\d{6}$/.test(code)"
+          >
+            <GameIcon name="join" />
+          </button>
+        </div>
+      </template>
     </form>
   </dialog>
   <RulesCatalog ref="rulesCatalog" />

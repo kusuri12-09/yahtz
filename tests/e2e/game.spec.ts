@@ -319,3 +319,26 @@ test("굴리는 중 새 게임을 해도 이전 애니메이션이 상태를 덮
   await expect(page.locator("#rolls .available")).toHaveCount(3);
   await expect(page.locator("#total")).toHaveText("0");
 });
+
+test("굴리는 중에는 미기록 점수와 접근성 이름에서 결과를 숨긴다", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.locator("#roll").click();
+  await expect(page.locator("#sheet .category.preview .dash")).toHaveCount(12);
+  await expect(page.locator("#sheet .category.preview > strong")).toHaveCount(
+    0,
+  );
+  expect(
+    await page
+      .locator("#sheet .category.preview")
+      .evaluateAll((rows) =>
+        rows.every(
+          (row) => !/\d+점/.test(row.getAttribute("aria-label") ?? ""),
+        ),
+      ),
+  ).toBe(true);
+  await expect(page.locator("#sheet .category.preview > strong")).toHaveCount(
+    12,
+  );
+});

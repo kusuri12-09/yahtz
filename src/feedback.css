@@ -1,6 +1,19 @@
 #rack {
   grid-template-columns: 30px minmax(0, 1fr) 30px;
 }
+.modal-room-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+.modal-room-code {
+  margin-right: auto;
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: 3px;
+}
 #room-settings-modal,
 #member-modal {
   width: min(380px, calc(100vw - 32px));
@@ -51,10 +64,11 @@
   width: 100%;
   padding: 16px;
   border-radius: 10px;
-  background: var(--panel);
+  color: light-dark(#b42318, #ff8a80);
+  background: light-dark(#fee4e2, #482825);
 }
 .kick-action:hover {
-  background: var(--board);
+  background: light-dark(#fecdca, #61312d);
 }
 .player .manage-icon {
   width: 14px;
@@ -285,4 +299,14 @@
     width: 18px;
     height: 18px;
   }
+}
+
+.problem {
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  line-height: 1.6;
+}
+.problem span {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }

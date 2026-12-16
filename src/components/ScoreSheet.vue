@@ -16,16 +16,19 @@ const props = defineProps<{
   done: boolean;
   previewValues?: number[] | undefined;
   hasResult?: boolean;
+  yachtOnlyHighlight?: boolean;
   blessingEffect?: { category: number; multiplier: number; key: number } | null;
 }>();
 defineEmits<{ select: [category: number] }>();
 const total = computed(() => totals(props.state.scores));
+const formatScore = (value: number) =>
+  Number(value.toFixed(2)).toLocaleString();
 const achieved = computed(() =>
   props.rolling
     ? []
     : achievedCategories(
         props.hasResult ? { ...props.state, rolls: 1 } : props.state,
-      ),
+      ).filter((id) => !props.yachtOnlyHighlight || id === 11),
 );
 const categories = computed(() =>
   CATEGORY_NAMES.map((name, id) => {
@@ -36,7 +39,7 @@ const categories = computed(() =>
       filled: recorded !== null,
       value:
         recorded ??
-        (props.state.rolls || props.hasResult
+        (!props.rolling && (props.state.rolls || props.hasResult)
           ? (props.previewValues?.[id] ?? score(props.state.dice, id))
           : null),
     };
@@ -86,13 +89,13 @@ const categories = computed(() =>
           >
         </span>
         <span v-if="category.value === null" class="dash" /><strong v-else>{{
-          category.value
+          formatScore(category.value)
         }}</strong>
       </button>
     </section>
     <footer>
       <div class="bonus" :class="{ earned: total.bonus > 0 }">
-        <span>Σ</span><span id="upper">{{ total.upper }} / 63</span
+        <span>Σ</span><span id="upper">{{ formatScore(total.upper) }} / 63</span
         ><span id="bonus">+35</span>
       </div>
       <div class="progress">
