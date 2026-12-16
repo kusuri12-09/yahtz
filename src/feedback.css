@@ -1,6 +1,24 @@
 #rack {
   grid-template-columns: 30px minmax(0, 1fr) 30px;
 }
+.ranking-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ranking-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.winner-crown {
+  color: #edac45;
+  fill: #edac4533;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
 .modal-room-tools {
   display: flex;
   align-items: center;

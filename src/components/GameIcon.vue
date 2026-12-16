@@ -11,6 +11,7 @@ defineProps<{
     | "roll"
     | "score"
     | "trophy"
+    | "crown"
     | "users"
     | "plus"
     | "join"
@@ -24,6 +25,7 @@ defineProps<{
     | "lock";
 }>();
 const paths = {
+  crown: "m3 6 5 4 4-7 4 7 5-4-2 12H5zM5 21h14",
   lock: "M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
   sparkles:
     "m12 2 2.5 6.5L21 11l-6.5 2.5L12 20l-2.5-6.5L3 11l6.5-2.5zM20 2v4m-2-2h4M4 18v4m-2-2h4",

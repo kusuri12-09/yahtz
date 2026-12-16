@@ -18,6 +18,7 @@ import DiceBoard from "./components/DiceBoard.vue";
 import ScoreSheet from "./components/ScoreSheet.vue";
 import GameIcon from "./components/GameIcon.vue";
 import YachtCelebration from "./components/YachtCelebration.vue";
+import ResultFireworks from "./components/ResultFireworks.vue";
 import RulesCatalog from "./components/RulesCatalog.vue";
 import SpecialRulePanel from "./components/SpecialRulePanel.vue";
 import { playerTotal, specialScore } from "../shared/specialRules";
@@ -574,10 +575,15 @@ onMounted(() => {
           'my-result': result.playerId === me?.id,
         }"
       >
-        <strong>{{ result.rank }}</strong><span>{{
-          roomState.players.find((player) => player.id === result.playerId)
-            ?.nickname
-        }}</span
+        <strong>{{ result.rank }}</strong><span class="ranking-name"
+          ><GameIcon
+            v-if="result.rank === 1"
+            name="crown"
+            class="winner-crown"
+          /><span>{{
+            roomState.players.find((player) => player.id === result.playerId)
+              ?.nickname
+          }}</span></span
         ><strong>{{ formatPoints(result.total) }}</strong>
       </div>
       <button
@@ -880,4 +886,5 @@ onMounted(() => {
     </form>
   </dialog>
   <RulesCatalog ref="rulesCatalog" />
+  <ResultFireworks v-if="done" />
 </template>
