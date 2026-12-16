@@ -366,7 +366,9 @@ describe("시간 초과 자동 기록", () => {
     expect(restored.nextDeadline(2100)).toBe(4100);
     restored.tick(4100);
     expect(restored.state.rollId).toBe(1);
-    expect(restored.state.players[0]!.scores[11]).toBe(50);
+    expect(
+      restored.state.players.find((player) => player.id === "0")!.scores[11],
+    ).toBe(50);
     expect(restored.state.activeId).toBe("1");
   });
   it("만료 직전 수동 굴림은 완료를 기다린 뒤 자동 굴림을 한 번만 수행한다", () => {
@@ -415,4 +417,59 @@ it("수동 점수는 즉시 공개하고 0.5초간 조작을 막은 뒤 다음 �
   expect(restored.tick(1600)).toBe(true);
   expect(restored.state.activeId).toBe("1");
   expect(restored.state.turnAdvanceAt).toBe(0);
+});
+
+describe("참가자 순서와 번호", () => {
+  it("방장이 나간 뒤 재시작하면 남은 방장은 1번이고 새 참가자는 마지막 번호다", () => {
+    const match = started();
+    match.leave("0", 1100);
+    expect(match.state.phase).toBe("finished");
+    expect(match.state.hostId).toBe("1");
+    expect(match.state.players[0]!.id).toBe("1");
+    expect(match.state.players[0]!.seat).toBe(0);
+    command(match, "1", { type: "rematch" }, 1200);
+    match.join("new", "새 참가자", 0);
+    expect(
+      match.state.players.map((player) => [player.id, player.seat]),
+    ).toEqual([
+      ["1", 0],
+      ["new", 1],
+    ]);
+  });
+  it("대기 중 가운데 참가자가 나가면 번호를 압축하고 새 참가자는 뒤에 추가한다", () => {
+    const match = new Match("123456", () => 1);
+    for (const id of ["a", "b", "c"]) match.join(id, id, 0);
+    match.leave("b", 1000);
+    match.join("d", "d", 0);
+    expect(
+      match.state.players.map((player) => [player.id, player.seat]),
+    ).toEqual([
+      ["a", 0],
+      ["c", 1],
+      ["d", 2],
+    ]);
+  });
+  it("방장 이전 중에도 진행 중인 원형 턴 순서를 바꾸지 않는다", () => {
+    const match = started(4);
+    match.connected("0", false, 1100);
+    expect(match.state.players.map((player) => player.id)).toEqual([
+      "1",
+      "2",
+      "3",
+      "0",
+    ]);
+    expect(match.state.activeId).toBe("0");
+    match.connected("0", true, 1200);
+    command(match, "0", { type: "roll", ...turn(match) }, 1300);
+    command(match, "0", { type: "score", category: 11, ...turn(match) }, 1400);
+    expect(match.state.activeId).toBe("1");
+    expect(match.state.hostId).toBe("1");
+    const saved = match.persist();
+    saved.state.players.forEach((player, index) => (player.seat = 7 - index));
+    const restored = Match.restore(saved, () => 1);
+    expect(restored.state.players.map((player) => player.seat)).toEqual([
+      0, 1, 2, 3,
+    ]);
+    expect(restored.state.players[0]!.id).toBe(restored.state.hostId);
+  });
 });

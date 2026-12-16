@@ -66,10 +66,7 @@ export class Match {
       this.state.players.length >= this.state.settings.maxPlayers
     )
       throw new Error("입장할 수 없는 방입니다.");
-    const seat =
-      Array.from({ length: MAX_PLAYERS }, (_, index) => index).find(
-        (value) => !this.state.players.some((player) => player.seat === value),
-      ) ?? 0;
+    const seat = this.state.players.length;
     const name =
       nickname ||
       RANDOM_NICKNAMES[Math.floor(random * RANDOM_NICKNAMES.length)] ||
@@ -85,7 +82,7 @@ export class Match {
       lastCategory: -1,
       adjustment: 0,
     });
-    if (!this.state.hostId) this.state.hostId = id;
+    this.host();
   }
   private player(id: string): Player {
     const player = this.state.players.find((value) => value.id === id);
@@ -121,6 +118,18 @@ export class Match {
         this.state.players.find(
           (player) => player.connected && !player.forfeited,
         )?.id ?? "";
+    // Rotate rather than re-sort: the existing circular turn order is preserved.
+    const hostIndex = this.state.players.findIndex(
+      (player) => player.id === this.state.hostId,
+    );
+    if (hostIndex > 0)
+      this.state.players = [
+        ...this.state.players.slice(hostIndex),
+        ...this.state.players.slice(0, hostIndex),
+      ];
+    this.state.players.forEach((player, index) => {
+      player.seat = index;
+    });
   }
   private finish(): void {
     this.state.phase = "finished";
@@ -256,6 +265,7 @@ export class Match {
         value.adjustment = 0;
       });
       this.state.phase = "waiting";
+      this.host();
       this.state.activeId = "";
       this.state.roll = null;
       this.state.rolls = 0;
@@ -501,6 +511,7 @@ export class Match {
     saved.requests.forEach(([id, requests]) =>
       match.requests.set(id, new Set(requests)),
     );
+    match.host();
     return match;
   }
 }
