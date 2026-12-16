@@ -14,6 +14,7 @@ function command(
   now = 1000,
 ): void {
   match.command(id, { ...input, requestId: String(++request) }, now);
+  if (input.type === "score") match.tick(now + 500);
 }
 function started(players = 2): Match {
   const match = new Match("123456", () => 6, 100, 1000);
@@ -59,7 +60,10 @@ describe("온라인 방", () => {
     ).toThrow();
     const restored = Match.restore(match.persist(), () => 2);
     restored.tick(62000);
-    expect(restored.state.deadline).toBe(122000);
+    expect(restored.state.deadline).toBe(62000);
+    expect(restored.state.roll?.endsAt).toBe(63850);
+    restored.tick(65850);
+    expect(restored.state.deadline).toBe(125850);
   });
   it("추방 권한을 검사하고 추방된 참가자의 코드 재입장을 허용한다", () => {
     const match = new Match("123456", () => 2);
@@ -196,12 +200,32 @@ describe("온라인 방", () => {
     expect(match.state.phase).toBe("finished");
     expect(match.state.ranking[0]?.playerId).toBe("2");
   });
-  it("턴 제한 시간이 지나면 자동으로 기록하고 진행한다", () => {
+  it("0초에서 자동 굴림을 공개하고 애니메이션 종료 후 최고 총점을 기록한다", () => {
     const match = started();
     expect(match.tick(1999)).toBe(false);
     expect(match.tick(2000)).toBe(true);
+    expect(match.state.deadline).toBe(2000);
+    expect(match.state.activeId).toBe("0");
+    expect(match.state.rolls).toBe(1);
+    expect(match.state.roll).toMatchObject({
+      startsAt: 2000,
+      endsAt: 2100,
+      dice: [6, 6, 6, 6, 6],
+    });
+    expect(
+      match.state.players[0]!.scores.every((value) => value === null),
+    ).toBe(true);
+    expect(match.tick(2099)).toBe(false);
+    expect(match.tick(2100)).toBe(false);
+    expect(match.tick(4099)).toBe(false);
+    expect(match.state.activeId).toBe("0");
+    expect(
+      match.state.players[0]!.scores.every((value) => value === null),
+    ).toBe(true);
+    expect(match.tick(4100)).toBe(true);
     expect(match.state.activeId).toBe("1");
-    expect(match.state.players[0]?.scores[0]).toBe(0);
+    expect(match.state.players[0]?.scores[11]).toBe(50);
+    expect(match.state.players[0]?.scores[0]).toBeNull();
   });
   it("모든 플레이어가 열두 족보를 채우면 종료하고 재경기를 준비한다", () => {
     const match = new Match("123456", () => 6, 0, 1000000);
@@ -247,7 +271,6 @@ describe("온라인 방", () => {
   });
 });
 
-
 it("진행 중 닉네임 변경은 차례와 점수를 유지한다", () => {
   const match = started();
   const before = {
@@ -264,4 +287,132 @@ it("진행 중 닉네임 변경은 차례와 점수를 유지한다", () => {
     commandSchema.safeParse({ type: "nickname", requestId: "n", nickname: " " })
       .success,
   ).toBe(false);
+});
+
+describe("시간 초과 자동 기록", () => {
+  it("이미 굴렸어도 고정하지 않은 주사위만 정확히 한 번 추가로 굴린다", () => {
+    const match = started();
+    match.state.rolls = 1;
+    match.state.dice = [2, 3, 1, 1, 1];
+    match.state.held = [true, true, false, false, false];
+    match.state.rackSlots = [0, 1, null, null, null];
+    match.tick(2000);
+    expect(match.state.rolls).toBe(2);
+    expect(match.state.dice).toEqual([2, 3, 6, 6, 6]);
+    expect(match.state.roll?.held).toEqual([true, true, false, false, false]);
+    match.tick(2050);
+    expect(match.state.rolls).toBe(2);
+    match.tick(4100);
+    expect(match.state.players[0]!.scores[6]).toBe(23);
+    expect(match.state.activeId).toBe("1");
+  });
+  it.each(["세 번 소진", "모두 고정"])(
+    "%s이면 재굴림 없이 현재 결과로 기록한다",
+    (kind) => {
+      const match = started();
+      match.state.rolls = kind === "세 번 소진" ? 3 : 1;
+      match.state.dice = [1, 2, 3, 4, 5];
+      if (kind === "모두 고정") {
+        match.state.held.fill(true);
+        match.state.rackSlots = [0, 1, 2, 3, 4];
+      }
+      match.tick(2000);
+      expect(match.state.rollId).toBe(0);
+      expect(match.state.players[0]!.scores[10]).toBe(30);
+      expect(match.state.activeId).toBe("1");
+    },
+  );
+  it("상단 보너스 35점까지 합산한 총점으로 선택한다", () => {
+    const match = started();
+    match.state.rolls = 3;
+    match.state.dice = [6, 6, 6, 6, 6];
+    match.state.players[0]!.scores = [
+      10,
+      10,
+      10,
+      10,
+      10,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ];
+    match.tick(2000);
+    expect(match.state.players[0]!.scores[5]).toBe(30);
+    expect(match.state.players[0]!.scores[11]).toBeNull();
+  });
+  it("동점이면 먼저 표시되는 빈 족보를 선택하고 기존 점수를 보존한다", () => {
+    const match = started();
+    match.state.rolls = 3;
+    match.state.dice = [1, 1, 1, 1, 1];
+    match.state.players[0]!.scores[11] = 0;
+    match.tick(2000);
+    expect(match.state.players[0]!.scores[0]).toBe(5);
+    expect(match.state.players[0]!.scores[6]).toBeNull();
+    expect(match.state.players[0]!.scores[11]).toBe(0);
+  });
+  it("자동 굴림 중 복구·연결 끊김이 발생해도 중복 굴림이나 시간 연장이 없다", () => {
+    const match = started();
+    match.tick(2000);
+    const restored = Match.restore(match.persist(), () => 1);
+    expect(restored.nextDeadline(2050)).toBe(4100);
+    restored.connected("0", false, 2050);
+    expect(restored.state.deadline).toBe(2000);
+    expect(restored.tick(2099)).toBe(false);
+    expect(restored.tick(2100)).toBe(false);
+    expect(restored.nextDeadline(2100)).toBe(4100);
+    restored.tick(4100);
+    expect(restored.state.rollId).toBe(1);
+    expect(restored.state.players[0]!.scores[11]).toBe(50);
+    expect(restored.state.activeId).toBe("1");
+  });
+  it("만료 직전 수동 굴림은 완료를 기다린 뒤 자동 굴림을 한 번만 수행한다", () => {
+    const match = started();
+    command(match, "0", { type: "roll", ...turn(match) }, 1990);
+    expect(match.tick(2000)).toBe(false);
+    expect(match.tick(2090)).toBe(true);
+    expect(match.state.rolls).toBe(2);
+    expect(match.state.roll?.endsAt).toBe(2190);
+    expect(() =>
+      command(
+        match,
+        "0",
+        { type: "score", category: 11, ...turn(match) },
+        2091,
+      ),
+    ).toThrow();
+    expect(match.tick(2190)).toBe(false);
+    match.tick(4190);
+    expect(match.state.players[0]!.scores[11]).toBe(50);
+  });
+});
+
+it("수동 점수는 즉시 공개하고 0.5초간 조작을 막은 뒤 다음 턴으로 이동한다", () => {
+  const match = started();
+  command(match, "0", { type: "roll", ...turn(match) });
+  match.command(
+    "0",
+    { type: "score", category: 11, ...turn(match), requestId: "manual-delay" },
+    1100,
+  );
+  expect(match.state.players[0]!.scores[11]).toBe(50);
+  expect(match.state.activeId).toBe("0");
+  expect(match.state.turnAdvanceAt).toBe(1600);
+  expect(match.nextDeadline(1100)).toBe(1600);
+  expect(() =>
+    match.command(
+      "0",
+      { type: "roll", ...turn(match), requestId: "blocked" },
+      1200,
+    ),
+  ).toThrow(/다음 차례/);
+  expect(match.tick(1599)).toBe(false);
+  const restored = Match.restore(match.persist(), () => 1);
+  expect(restored.tick(1599)).toBe(false);
+  expect(restored.tick(1600)).toBe(true);
+  expect(restored.state.activeId).toBe("1");
+  expect(restored.state.turnAdvanceAt).toBe(0);
 });

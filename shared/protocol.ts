@@ -167,6 +167,7 @@ export const snapshotSchema = z.object({
     })
     .nullable(),
   deadline: z.number(),
+  turnAdvanceAt: z.number().default(0),
   serverTime: z.number(),
   ranking: z
     .array(

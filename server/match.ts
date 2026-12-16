@@ -1,4 +1,5 @@
 import {
+  canRoll,
   holdDie,
   holdAllDice,
   newGame,
@@ -17,9 +18,11 @@ const positions = () =>
     x: 0.25 + (i % 2) * 0.5,
     y: 0.2 + Math.floor(i / 2) * 0.28,
   }));
+const AUTO_SCORE_DELAY_MS = 2000;
 export class Match {
   readonly state: RoomSnapshot;
   private special!: SpecialRound;
+  private timeoutRollTurnId: number | null = null;
   private readonly requests = new Map<string, Set<string>>();
   constructor(
     code: string,
@@ -51,6 +54,7 @@ export class Match {
       positions: positions(),
       roll: null,
       deadline: 0,
+      turnAdvanceAt: 0,
       serverTime: 0,
       ranking: [],
     };
@@ -140,6 +144,8 @@ export class Match {
     });
   }
   private advance(now: number): void {
+    this.state.turnAdvanceAt = 0;
+    this.timeoutRollTurnId = null;
     this.special.completeRound();
     const active = this.activePlayers();
     if (
@@ -190,6 +196,8 @@ export class Match {
       player.nickname = command.nickname;
       return;
     }
+    if (this.state.turnAdvanceAt)
+      throw new Error("점수 기록 후 다음 차례를 기다려 주세요.");
     if (command.type === "settings" || command.type === "kick") {
       if (id !== this.state.hostId || this.state.phase !== "waiting")
         throw new Error("대기 중인 방장만 사용할 수 있습니다.");
@@ -342,7 +350,7 @@ export class Match {
         );
         player.lastCategory = command.category;
         this.apply(next);
-        this.advance(now);
+        this.state.turnAdvanceAt = now + 500;
         break;
       }
     }
@@ -351,7 +359,11 @@ export class Match {
     const player = this.player(id);
     player.connected = value;
     this.host();
-    if (!value && id === this.state.activeId)
+    if (
+      !value &&
+      id === this.state.activeId &&
+      this.timeoutRollTurnId !== this.state.turnId
+    )
       this.state.deadline = Math.max(this.state.deadline, now + 60_000);
   }
   private get turnDuration(): number {
@@ -378,8 +390,28 @@ export class Match {
   }
   tick(now: number): boolean {
     if (this.state.phase !== "playing") return false;
+    if (this.state.turnAdvanceAt) {
+      if (now < this.state.turnAdvanceAt) return false;
+      this.advance(now);
+      return true;
+    }
     if (this.state.roll && now < this.state.roll.endsAt) return false;
-    if (this.special.auto(now)) return true;
+    if (this.timeoutRecordAt !== null && now < this.timeoutRecordAt)
+      return false;
+    const previousRollId = this.state.rollId;
+    if (this.special.auto(now)) {
+      // A special event may itself supply the expired turn's automatic roll.
+      if (
+        now >= this.state.deadline &&
+        this.state.special.turn.step === "normal" &&
+        this.state.rollId !== previousRollId &&
+        this.state.roll?.id === this.state.rollId
+      ) {
+        this.timeoutRollTurnId = this.state.turnId;
+        this.state.rolls = Math.max(1, this.state.rolls);
+      }
+      return true;
+    }
     if (now < this.state.deadline) return false;
     if (this.state.special.turn.step !== "normal") {
       return false;
@@ -393,10 +425,30 @@ export class Match {
       return true;
     }
     const player = this.player(this.state.activeId);
-    if (!this.state.rolls) {
+    // Publish the automatic roll first, retaining the expired deadline (0s).
+    // A later tick records its result, after every client has had time to animate.
+    if (this.timeoutRollTurnId !== this.state.turnId && canRoll(this.game())) {
+      this.timeoutRollTurnId = this.state.turnId;
       this.special.roll(this.state.activeId, now);
+      return true;
     }
-    const category = player.scores.findIndex((value) => value === null);
+    let category = -1;
+    let bestTotal = -Infinity;
+    for (const [index, recorded] of player.scores.entries()) {
+      if (recorded !== null) continue;
+      const candidate = [...player.scores];
+      candidate[index] = this.special.award(index);
+      const total = totals(candidate).total;
+      // Strict comparison keeps category display order as the tie-breaker.
+      if (total > bestTotal) {
+        category = index;
+        bestTotal = total;
+      }
+    }
+    if (category < 0) {
+      this.advance(now);
+      return true;
+    }
     const next = recordScore(this.game(), category);
     next.scores[category] = this.special.award(category);
     this.special.recordResult(
@@ -411,7 +463,14 @@ export class Match {
   snapshot(now: number): RoomSnapshot {
     return { ...this.state, serverTime: now };
   }
+  private get timeoutRecordAt(): number | null {
+    return this.timeoutRollTurnId === this.state.turnId && this.state.roll
+      ? this.state.roll.endsAt + AUTO_SCORE_DELAY_MS
+      : null;
+  }
   nextDeadline(now: number): number {
+    if (this.state.turnAdvanceAt) return this.state.turnAdvanceAt;
+    if (this.timeoutRecordAt !== null) return this.timeoutRecordAt;
     const times = [
       this.state.special.turn.step !== "normal" &&
       this.state.special.turn.deadline
@@ -426,11 +485,14 @@ export class Match {
     return {
       state: structuredClone(this.state),
       requests: [...this.requests].map(([id, requests]) => [id, [...requests]]),
+      timeoutRollTurnId: this.timeoutRollTurnId,
     };
   }
   static restore(saved: PersistedMatch, randomDie: () => DieValue): Match {
     const match = new Match(saved.state.code, randomDie);
     Object.assign(match.state, saved.state);
+    match.state.turnAdvanceAt ??= 0;
+    match.timeoutRollTurnId = saved.timeoutRollTurnId ?? null;
     match.state.settings.specialRules ??= false;
     match.state.settings.specialChance ??= 1;
     match.state.special ??= newSpecialState();
@@ -443,6 +505,7 @@ export class Match {
   }
 }
 export interface PersistedMatch {
+  timeoutRollTurnId?: number | null;
   state: RoomSnapshot;
   requests: [string, string[]][];
 }

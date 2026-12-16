@@ -22,6 +22,7 @@ function send(match: Match, id: string, input: CommandInput, now = 1000): void {
     commandSchema.parse({ ...input, requestId: String(++sequence) }),
     now,
   );
+  if (input.type === "score") match.tick(now + 500);
 }
 const scope = (m: Match) => ({
   turnId: m.state.turnId,
@@ -476,4 +477,26 @@ describe("라운드 스페셜 룰", () => {
     expect(borrow.state.special.turn.step).toBe("normal");
     expect(borrow.state.dice).toEqual([1, 2, 3, 4, 5]);
   });
+});
+
+it("시간 초과 자동 기록에도 특수 규칙의 점수가 적용된다", () => {
+  const { match: m } = setup("extreme");
+  m.state.rolls = 3;
+  m.state.dice = [6, 6, 6, 6, 6];
+  expect(m.tick(m.state.deadline)).toBe(true);
+  expect(m.state.players[0]!.scores[11]).toBe(100);
+});
+
+it("만료 후 대리 굴림이 자동 실행되면 정규 자동 굴림을 중복하지 않는다", () => {
+  const { match: m } = setup("delegate");
+  m.tick(91000);
+  expect(m.state.special.turn.step).toBe("forcedDelegate");
+  m.tick(121000);
+  expect(m.state.rollId).toBe(1);
+  expect(m.state.activeId).toBe("0");
+  expect(m.tick(121001)).toBe(false);
+  m.tick(123000);
+  expect(m.state.rollId).toBe(1);
+  expect(m.state.activeId).toBe("1");
+  expect(m.state.players[0]!.scores[11]).toBe(50);
 });

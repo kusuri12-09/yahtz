@@ -79,10 +79,20 @@ export function useOnlineGame() {
       !!snapshot.value.roll &&
       serverNow.value < snapshot.value.roll.endsAt,
   );
+  const withinDeadline = computed(() => {
+    const state = snapshot.value;
+    if (!state || state.turnAdvanceAt) return false;
+    const deadline = Math.max(
+      state.deadline,
+      state.special.turn.step !== "normal" ? state.special.turn.deadline : 0,
+    );
+    return serverNow.value < deadline;
+  });
   const canAct = computed(
     () =>
       status.value === "connected" &&
       snapshot.value?.phase === "playing" &&
+      withinDeadline.value &&
       canManageDice(snapshot.value, sessionId.value) &&
       !busy.value,
   );
@@ -92,6 +102,7 @@ export function useOnlineGame() {
       status.value === "connected" &&
       !!snapshot.value &&
       !busy.value &&
+      withinDeadline.value &&
       canRollFor(snapshot.value, sessionId.value),
   );
   const canScore = computed(
@@ -99,6 +110,7 @@ export function useOnlineGame() {
       status.value === "connected" &&
       !!snapshot.value &&
       !busy.value &&
+      withinDeadline.value &&
       canRecord(snapshot.value, sessionId.value),
   );
   const remaining = computed(() =>
