@@ -1,0 +1,60 @@
+name: Deploy yahtzee
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yahtzee-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      WRANGLER_HIDE_BANNER: "true"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Check deployment credentials
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Add CLOUDFLARE_API_TOKEN to this repository's Actions secrets (Edit Cloudflare Workers permission)."
+            exit 1
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Add CLOUDFLARE_ACCOUNT_ID to this repository's Actions variables."
+            exit 1
+          fi
+      - run: npm ci
+      - name: Test
+        run: npm test
+      - name: Typecheck, build and deploy
+        run: npm run deploy
+      - name: Verify production
+        run: |
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --retry-delay 3 https://yahtzee.kusuri12.workers.dev/health
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const expected = readFileSync('dist/index.html', 'utf8').match(/\/assets\/[^"'\s]+\.(?:js|css)/g);
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const response = await fetch('https://yahtzee.kusuri12.workers.dev/');
+            const html = await response.text();
+            if (response.ok && expected?.every(asset => html.includes(asset))) {
+              console.log('Latest frontend assets verified.');
+              process.exit(0);
+            }
+            await new Promise(resolve => setTimeout(resolve, 3000));
+          }
+          throw new Error('Production is not serving the expected frontend assets.');
+          JS

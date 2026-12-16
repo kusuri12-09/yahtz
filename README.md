@@ -2,7 +2,13 @@
 
 Vue 3 + TypeScript + Vite 프론트엔드와 Node.js + Colyseus 서버로 만든 요트다이스 게임입니다. 싱글플레이와 2~8인 온라인 방을 지원합니다. 닉네임 외의 기본 UI는 아이콘과 숫자로 표시합니다.
 
-## 실행
+## 자동 배포
+
+`.github/workflows/deploy.yml`은 `main` 푸시 또는 GitHub Actions의 수동 실행으로 동작합니다. 의존성 설치, 단위 테스트, 타입 검사, 빌드, Worker 배포를 순서대로 실행하고 운영 서버와 최신 프론트엔드 파일을 확인합니다. 배포 작업은 동시에 실행하지 않습니다.
+
+저장소 Actions 변수 `CLOUDFLARE_ACCOUNT_ID`와 Actions Secret `CLOUDFLARE_API_TOKEN`이 필요합니다. API 토큰은 Cloudflare의 `Edit Cloudflare Workers` 템플릿으로 해당 계정에 한정해 발급하고 GitHub 저장소의 Settings → Secrets and variables → Actions에 등록합니다. 토큰을 코드나 커밋에 넣지 않습니다. 인증 정보가 없으면 배포를 중단하고 필요한 설정을 안내합니다.
+
+## 로컬 실행
 
 Node.js 22.12 이상을 사용합니다.
 
