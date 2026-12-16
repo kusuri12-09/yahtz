@@ -59,6 +59,89 @@ const record = (m: Match, category = 6) =>
   send(m, m.state.activeId, { type: "score", category, ...scope(m) });
 
 describe("라운드 스페셜 룰", () => {
+  it("올인 승자의 시그마 8점은 상대 요트 50점을 포함한 58점으로 기록한다", () => {
+    const { match: m } = setup("allin");
+    roll(m);
+    m.state.dice = [1, 1, 1, 2, 3];
+    record(m, 6);
+    roll(m);
+    m.state.dice = [2, 2, 2, 2, 2];
+    record(m, 11);
+    expect(m.state.players[0]!.scores[6]).toBe(58);
+    expect(m.state.players[1]!.scores[11]).toBe(0);
+    expect(playerTotal(m.state.players[0]!)).toBe(58);
+    expect(playerTotal(m.state.players[1]!)).toBe(0);
+    expect(snapshotSchema.safeParse(m.snapshot(1000)).success).toBe(true);
+  });
+  it("올인으로 빼앗긴 라운드의 족보는 0점으로 표시하고 총점은 한 번만 차감한다", () => {
+    const { match: m, face } = setup("allin");
+    m.state.players[0]!.scores[3] = 1;
+    roll(m);
+    m.state.dice = [1, 1, 2, 2, 2];
+    record(m, 0);
+    face(1);
+    roll(m);
+    record(m, 11);
+    expect(m.state.players[0]!.scores[0]).toBe(0);
+    expect(m.state.players[0]!.scores[3]).toBe(1);
+    expect(playerTotal(m.state.players[0]!)).toBe(1);
+    expect(playerTotal(m.state.players[1]!)).toBe(52);
+    expect(m.state.special.settlement?.pool).toBe(52);
+  });
+  it("빌려온 주사위는 내부 번호와 무관하게 선택한 빈 배치대 4·5번에 들어간다", () => {
+    const { match: m } = setup("borrow");
+    m.state.rolls = 1;
+    m.state.rackSlots = [0, 2, 4, null, null];
+    m.state.held = [true, false, true, false, true];
+    send(m, "0", {
+      type: "specialSelect",
+      action: "borrow",
+      playerId: "1",
+      ...scope(m),
+    });
+    send(m, "1", { type: "specialRoll", ids: [0, 1, 2, 3, 4], ...scope(m) });
+    send(m, "0", {
+      type: "borrowTake",
+      picks: [
+        { source: 0, target: 3, slot: 4 },
+        { source: 1, target: 1, slot: 3 },
+      ],
+      ...scope(m),
+    });
+    expect(m.state.rackSlots).toEqual([0, 2, 4, 1, 3]);
+  });
+  it("함께 굴리기는 30초를 기다리고 누군가 던지면 다시 30초를 준다", () => {
+    const { match: m } = setup("together", 3);
+    expect(m.state.special.turn.deadline).toBe(31000);
+    const actors = [...new Set(m.state.special.turn.owners)];
+    send(m, actors[0]!, { type: "roll", ...scope(m) }, 20000);
+    expect(m.state.special.turn.deadline).toBe(50000);
+    expect(m.tick(31000)).toBe(false);
+    send(m, actors[1]!, { type: "roll", ...scope(m) }, 45000);
+    expect(m.state.special.turn.deadline).toBe(75000);
+    expect(m.tick(50000)).toBe(false);
+    expect(m.tick(75000)).toBe(true);
+    expect(m.state.special.turn.step).toBe("normal");
+    expect(m.state.special.turn.deadline).toBe(0);
+  });
+
+  it("빌려오기는 턴 중 원할 때 선택하며 사용하지 않아도 기록할 수 있다", () => {
+    const { match: m } = setup("borrow");
+    expect(m.state.special.turn.step).toBe("normal");
+    expect(m.state.special.turn.deadline).toBe(0);
+    roll(m);
+    record(m);
+    expect(m.state.activeId).toBe("1");
+    roll(m);
+    send(m, "1", {
+      type: "specialSelect",
+      action: "borrow",
+      playerId: "0",
+      ...scope(m),
+    });
+    expect(m.state.special.turn.step).toBe("borrow");
+    expect(m.state.rolls).toBe(1);
+  });
   it("5개 모두 빌려온 결과는 정규 굴리기 없이 기록할 수 있다", () => {
     const { match: m, face } = setup("borrow");
     send(m, "0", {
@@ -303,7 +386,7 @@ describe("라운드 스페셜 룰", () => {
     record(m, 1);
     expect(m.state.players[1]!.scores[1]).toBe(10);
   });
-  it("올인은 라운드별 최종 주사위 합으로 누적 점수를 이전하고 족보는 보존한다", () => {
+  it("올인은 해당 라운드 점수만 이전하고 이전 누적 점수와 족보는 보존한다", () => {
     const { match: m, face } = setup("allin");
     m.state.players[0]!.scores[0] = 10;
     m.state.players[1]!.scores[0] = 20;
@@ -315,42 +398,52 @@ describe("라운드 스페셜 룰", () => {
     roll(m);
     record(m);
     expect(m.state.special.round).toBe(2);
-    expect(playerTotal(m.state.players[0]!)).toBe(45);
-    expect(playerTotal(m.state.players[1]!)).toBe(0);
+    expect(playerTotal(m.state.players[0]!)).toBe(25);
+    expect(playerTotal(m.state.players[1]!)).toBe(20);
     expect(m.state.players[1]!.scores[0]).toBe(20);
     expect(m.state.special.settlement?.winners).toEqual(["0"]);
   });
   it("올인의 동점 분배에서 소수 점수와 총점을 보존한다", () => {
     const { match: m, face } = setup("allin", 3);
-    m.state.players[0]!.scores[0] = 1;
+    m.state.players.forEach((p, i) => {
+      p.scores[6] = (i + 1) * 10;
+    });
     face(1);
     for (let i = 0; i < 3; i++) {
       roll(m);
-      record(m, 1);
+      m.state.dice = i === 0 ? [1, 2, 3, 4, 5] : [2, 2, 3, 4, 4];
+      record(m, 0);
     }
-    expect(
-      m.state.players.every((p) => Math.abs(playerTotal(p) - 1 / 3) < 0.000001),
-    ).toBe(true);
+    m.state.players.forEach((p, i) =>
+      expect(playerTotal(p)).toBeCloseTo((i + 1) * 10 + 1 / 3),
+    );
+    expect(m.state.special.settlement?.pool).toBe(1);
     expect(
       m.state.players.reduce((sum, p) => sum + playerTotal(p), 0),
-    ).toBeCloseTo(1);
+    ).toBeCloseTo(61);
   });
+
   it("이벤트는 복구 후에도 유지되며 담당자가 응답하지 않으면 자동 진행한다", () => {
     const { match: m } = setup("together");
     const restored = Match.restore(m.persist(), () => 4);
     expect(snapshotSchema.safeParse(restored.snapshot(1000)).success).toBe(
       true,
     );
-    expect(restored.nextDeadline(1000)).toBe(16000);
-    expect(restored.tick(16000)).toBe(true);
+    expect(restored.nextDeadline(1000)).toBe(31000);
+    expect(restored.tick(31000)).toBe(true);
     expect(restored.state.rolls).toBe(1);
     expect(restored.state.dice).toEqual([4, 4, 4, 4, 4]);
     const borrow = setup("borrow").match;
-    borrow.tick(16000);
-    expect(borrow.state.special.turn.step).toBe("borrow");
+    expect(borrow.state.special.turn.step).toBe("normal");
+    send(borrow, "0", {
+      type: "specialSelect",
+      action: "borrow",
+      playerId: "1",
+      ...scope(borrow),
+    });
     borrow.tick(31000);
     expect(borrow.state.special.turn.step).toBe("borrowPick");
-    borrow.tick(46000);
+    borrow.tick(61000);
     expect(borrow.state.special.turn.step).toBe("normal");
     expect(borrow.state.dice).toEqual([1, 2, 3, 4, 5]);
   });

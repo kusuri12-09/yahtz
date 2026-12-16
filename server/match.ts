@@ -4,6 +4,7 @@ import {
   newGame,
   recordScore,
   sortRack,
+  totals,
 } from "../shared/game";
 import type { DieValue, GameState } from "../shared/game";
 import { MAX_PLAYERS, RANDOM_NICKNAMES } from "../shared/protocol";
@@ -23,7 +24,7 @@ export class Match {
   constructor(
     code: string,
     randomDie: () => DieValue,
-    private readonly duration = 1850,
+    duration = 1850,
     private readonly turnMs = 90_000,
     random: () => number = Math.random,
   ) {
@@ -331,7 +332,10 @@ export class Match {
           next = recordScore(game, command.category);
         if (next === game) throw new Error("선택할 수 없는 족보입니다.");
         next.scores[command.category] = this.special.award(command.category);
-        this.special.recordResult();
+        this.special.recordResult(
+          totals(next.scores).total - totals(game.scores).total,
+          command.category,
+        );
         player.lastCategory = command.category;
         this.apply(next);
         this.advance(now);
@@ -381,7 +385,7 @@ export class Match {
       !this.state.special.turn.delegated
     ) {
       this.special.forceDelegate(now);
-      this.state.deadline = now + 15_000 + this.duration;
+      this.state.deadline = now + 30_000;
       return true;
     }
     const player = this.player(this.state.activeId);
@@ -391,7 +395,10 @@ export class Match {
     const category = player.scores.findIndex((value) => value === null);
     const next = recordScore(this.game(), category);
     next.scores[category] = this.special.award(category);
-    this.special.recordResult();
+    this.special.recordResult(
+      totals(next.scores).total - totals(this.game().scores).total,
+      category,
+    );
     this.apply(next);
     player.lastCategory = category;
     this.advance(now);

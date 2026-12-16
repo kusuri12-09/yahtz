@@ -1,14 +1,13 @@
-import { DIE_IDS, canRoll, newGame } from "../shared/game";
+import { DIE_IDS, canRoll, newGame, totals } from "../shared/game";
 import type { DieId, DieValue } from "../shared/game";
 import {
   SPECIAL_RULES,
   normalSpecialTurn,
-  playerTotal,
   specialScore,
 } from "../shared/specialRules";
 import type { Command, RoomSnapshot } from "../shared/protocol";
 
-const ACTION_MS = 15_000;
+const ACTION_MS = 30_000;
 export class SpecialRound {
   constructor(
     private readonly state: RoomSnapshot,
@@ -58,11 +57,26 @@ export class SpecialRound {
     const winners = results
       .filter((r) => r.sum === best)
       .map((r) => r.playerId);
-    const pool = eligible.reduce((sum, p) => sum + playerTotal(p), 0);
-    for (const p of eligible)
+    const pool = results.reduce((sum, result) => sum + (result.points ?? 0), 0);
+    for (const p of eligible) {
+      const result = results.find((result) => result.playerId === p.id);
+      const before = totals(p.scores).total;
+      if (result?.category !== undefined)
+        p.scores[result.category] = winners.includes(p.id)
+          ? pool / winners.length
+          : 0;
+      const removed = before - totals(p.scores).total;
       p.adjustment +=
-        -playerTotal(p) + (winners.includes(p.id) ? pool / winners.length : 0);
-    this.special.settlement = { round: this.special.round, winners, pool };
+        removed -
+        (result?.points ?? 0) +
+        (winners.includes(p.id) ? pool / winners.length : 0);
+    }
+    this.special.settlement = {
+      round: this.special.round,
+      winners,
+      winningSum: best,
+      pool,
+    };
   }
   beginTurn(now: number): void {
     const eligible = this.state.players.filter((p) => !p.forfeited);
@@ -130,8 +144,6 @@ export class SpecialRound {
       );
       this.wait("together", "", now);
     }
-    if (this.special.rule === "borrow")
-      this.wait("chooseBorrow", this.state.activeId, now);
   }
   private wait(
     step: RoomSnapshot["special"]["turn"]["step"],
@@ -141,7 +153,7 @@ export class SpecialRound {
     Object.assign(this.special.turn, {
       step,
       actorId,
-      deadline: now + ACTION_MS + this.duration,
+      deadline: now + ACTION_MS,
     });
   }
   locked(id: number): boolean {
@@ -200,6 +212,7 @@ export class SpecialRound {
       if (!ids.length) throw new Error("배정된 주사위가 없습니다.");
       this.animate(ids, now);
       for (const id of ids) turn.thrown[id] = true;
+      turn.deadline = now + 30_000;
       if (turn.thrown.every(Boolean)) {
         this.state.rolls = 1;
         turn.step = "normal";
@@ -284,10 +297,12 @@ export class SpecialRound {
       } else if (
         command.action === "borrow" &&
         this.special.rule === "borrow" &&
-        turn.step === "chooseBorrow"
-      )
+        turn.step === "normal" &&
+        !turn.borrowUsed
+      ) {
+        turn.borrowUsed = true;
         this.wait("borrow", command.playerId, now);
-      else throw new Error("지금은 참가자를 호출할 수 없습니다.");
+      } else throw new Error("지금은 참가자를 호출할 수 없습니다.");
       return true;
     }
     if (command.type === "borrowTake") {
@@ -304,16 +319,29 @@ export class SpecialRound {
           command.picks.length
       )
         throw new Error("같은 주사위를 중복해서 가져올 수 없습니다.");
+      const nextSlots = [...this.state.rackSlots];
+      for (const pick of command.picks) {
+        const slot =
+          pick.slot ??
+          (nextSlots.includes(pick.target)
+            ? nextSlots.indexOf(pick.target)
+            : nextSlots.indexOf(null));
+        if (
+          slot < 0 ||
+          (nextSlots[slot] !== null && nextSlots[slot] !== pick.target)
+        )
+          throw new Error("선택한 배치대 위치가 변경되었습니다.");
+        const previous = nextSlots.indexOf(pick.target);
+        if (previous >= 0) nextSlots[previous] = null;
+        nextSlots[slot] = pick.target;
+      }
       for (const pick of command.picks) {
         this.state.dice[pick.target] = turn.borrowedDice[
           pick.source
         ] as DieValue;
         this.state.held[pick.target] = true;
-        if (!this.state.rackSlots.includes(pick.target)) {
-          const slot = this.state.rackSlots.indexOf(null);
-          this.state.rackSlots[slot] = pick.target;
-        }
       }
+      this.state.rackSlots = nextSlots;
       turn.borrowed = command.picks.length > 0;
       turn.borrowedAll = command.picks.length === 5;
       turn.step = "normal";
@@ -330,10 +358,12 @@ export class SpecialRound {
       this.state.activeId,
     );
   }
-  recordResult(): void {
+  recordResult(points: number, category: number): void {
     if (!this.special.completed.some((r) => r.playerId === this.state.activeId))
       this.special.completed.push({
         playerId: this.state.activeId,
+        points,
+        category,
         sum: this.state.dice.reduce<number>((a, b) => a + b, 0),
       });
   }

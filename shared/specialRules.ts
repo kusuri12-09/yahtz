@@ -57,7 +57,7 @@ export const SPECIAL_RULES = [
     id: "allin",
     title: "올인!",
     description:
-      "주사위 합이 가장 큰(작은) 사람이 이번 턴의 참여자의 모든 점수를 가져갑니다!",
+      "주사위 합이 가장 큰(작은) 사람이 해당 라운드에서 참여자들이 획득한 점수를 가져갑니다!",
   },
 ] as const;
 export const ruleIdSchema = z.enum([
@@ -95,7 +95,12 @@ export const specialStateSchema = z.object({
   rule: ruleIdSchema.nullable(),
   completed: z
     .array(
-      z.object({ playerId: z.string(), sum: z.number().int().min(5).max(30) }),
+      z.object({
+        playerId: z.string(),
+        sum: z.number().int().min(5).max(30),
+        points: z.number().nonnegative().default(0),
+        category: z.number().int().min(0).max(11).optional(),
+      }),
     )
     .max(8),
   targets: z.record(
@@ -123,6 +128,7 @@ export const specialStateSchema = z.object({
     actorId: z.string(),
     delegated: z.boolean(),
     borrowed: z.boolean(),
+    borrowUsed: z.boolean().default(false),
     borrowedAll: z.boolean().default(false),
     owners: z.array(z.string()).max(5),
     thrown: z.array(z.boolean()).length(5),
@@ -134,6 +140,7 @@ export const specialStateSchema = z.object({
     .object({
       round: z.number().int(),
       winners: z.array(z.string()).max(8),
+      winningSum: z.number().int().min(5).max(30).optional(),
       pool: z.number().nonnegative(),
     })
     .nullable(),
@@ -144,6 +151,7 @@ export const normalSpecialTurn = (): SpecialState["turn"] => ({
   actorId: "",
   delegated: false,
   borrowed: false,
+  borrowUsed: false,
   borrowedAll: false,
   owners: [],
   thrown: Array<boolean>(5).fill(false),

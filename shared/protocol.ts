@@ -37,7 +37,9 @@ const dieValue = z.union([
   z.literal(5),
   z.literal(6),
 ]);
-const scores = z.array(z.number().int().min(0).max(1000).nullable()).length(12);
+const scores = z
+  .array(z.number().finite().min(0).max(1000).nullable())
+  .length(12);
 export const commandSchema = z.intersection(
   z.object({ requestId: z.string().min(1).max(64) }),
   z.discriminatedUnion("type", [
@@ -61,7 +63,11 @@ export const commandSchema = z.intersection(
     }),
     z.object({
       type: z.literal("borrowTake"),
-      picks: z.array(z.object({ source: dieId, target: dieId })).max(5),
+      picks: z
+        .array(
+          z.object({ source: dieId, target: dieId, slot: dieId.optional() }),
+        )
+        .max(5),
       turnId: z.number().int(),
       rollId: z.number().int(),
     }),
