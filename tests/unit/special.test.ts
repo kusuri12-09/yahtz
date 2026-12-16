@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Match } from "../../server/match";
+import { SpecialRound } from "../../server/specialRound";
 import {
   commandSchema,
   roomSettingsSchema,
@@ -373,6 +374,34 @@ describe("라운드 스페셜 룰", () => {
     record(m, 0);
     expect(m.state.players[1]!.scores[0]).toBe(10);
   });
+  it("업다운 기준 주사위는 라운드 전체가 공유하고 다음 라운드에 갱신한다", () => {
+    const { match: m } = setup("updown", 3);
+    let draws = 0;
+    m.state.special.round = 0;
+    new SpecialRound(
+      m.state,
+      () => ((draws++ % 6) + 1) as DieValue,
+      () =>
+        (SPECIAL_RULES.findIndex((r) => r.id === "updown") + 0.1) /
+        SPECIAL_RULES.length,
+      0,
+    ).beginTurn(1000);
+    const reference = [...m.state.special.targets["0"]!.systemDice];
+    expect(reference).toEqual([1, 2, 3, 4, 5]);
+    for (let i = 0; i < 3; i++) {
+      expect(m.state.special.targets[String(i)]!.systemDice).toEqual(reference);
+      const restored = Match.restore(m.persist(), () => 2);
+      expect(restored.state.special.targets[String(i)]!.systemDice).toEqual(
+        reference,
+      );
+      roll(m);
+      record(m);
+    }
+    expect(m.state.special.round).toBe(2);
+    for (const params of Object.values(m.state.special.targets))
+      expect(params.systemDice).toEqual([2, 2, 2, 2, 2]);
+  });
+
   it("업다운은 엄격한 대소 관계에만 추가 점수를 주고 동점은 제외한다", () => {
     const { match: m, face } = setup("updown");
     const bonus = m.state.special.bonus;

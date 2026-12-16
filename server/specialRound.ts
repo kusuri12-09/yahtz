@@ -98,6 +98,7 @@ export class SpecialRound {
       this.special.direction = this.random() < 0.5 ? "high" : "low";
       this.special.bonus = 10 + this.index(21);
       this.special.targets = {};
+      const systemDice = DIE_IDS.map(() => this.die());
       const start = this.index(6);
       for (const [index, p] of eligible.entries()) {
         const target = (((start + index) % 6) + 1) as DieValue;
@@ -119,7 +120,7 @@ export class SpecialRound {
           lockedDie: this.index(5),
           faces,
           multiplier: this.random() < 0.5 ? 2 : 0.5,
-          systemDice: DIE_IDS.map(() => this.die()),
+          systemDice: [...systemDice],
         };
       }
     }
